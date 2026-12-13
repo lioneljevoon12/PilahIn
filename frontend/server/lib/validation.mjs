@@ -176,6 +176,66 @@ export function normalizeAndValidateResult(payload) {
   };
 }
 
+export const MIN_TEXT_LENGTH = 2;
+export const MAX_TEXT_LENGTH = 200;
+// Batas kasar sebelum teks dirapikan, agar string raksasa tidak diproses sama sekali.
+const MAX_RAW_TEXT_LENGTH = 2000;
+
+/**
+ * Memvalidasi body request /api/classify-text.
+ * Teks dirapikan: karakter kontrol dan spasi/baris baru beruntun menjadi satu spasi.
+ * @returns {{ ok: true, text: string } | { ok: false, error: string, detail: string }}
+ */
+export function validateClassifyTextRequest(body) {
+  const raw = body && typeof body === 'object' ? body.text : undefined;
+
+  if (typeof raw !== 'string') {
+    return {
+      ok: false,
+      error: 'Teks tidak valid. Tulis nama benda yang ingin dipilah.',
+      detail: `Tipe text: ${raw === undefined ? 'tidak ada' : typeof raw}`,
+    };
+  }
+
+  if (raw.length > MAX_RAW_TEXT_LENGTH) {
+    return {
+      ok: false,
+      error: `Teks terlalu panjang. Maksimal ${MAX_TEXT_LENGTH} karakter.`,
+      detail: `Panjang: ${raw.length}`,
+    };
+  }
+
+  // eslint-disable-next-line no-control-regex
+  const text = raw.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  if (text.length < MIN_TEXT_LENGTH) {
+    return {
+      ok: false,
+      error: `Teks terlalu pendek. Tulis minimal ${MIN_TEXT_LENGTH} karakter.`,
+      detail: `Panjang: ${text.length}`,
+    };
+  }
+
+  if (text.length > MAX_TEXT_LENGTH) {
+    return {
+      ok: false,
+      error: `Teks terlalu panjang. Maksimal ${MAX_TEXT_LENGTH} karakter.`,
+      detail: `Panjang: ${text.length}`,
+    };
+  }
+
+  return { ok: true, text };
+}
+
+/**
+ * Hasil dari teks tidak boleh memuat kode resin: tanpa foto, tidak ada yang bisa "dibaca".
+ * Jika setelah itu info kemasan tidak berisi apa pun, packaging menjadi null.
+ */
+export function stripResinCode(result) {
+  if (!result || !result.packaging) return result;
+  return { ...result, packaging: normalizePackaging({ ...result.packaging, resin_code: null }) };
+}
+
 /**
  * Memvalidasi body request /api/classify.
  * @returns {{ ok: true, mimeType: string } | { ok: false, error: string, detail: string }}

@@ -3,11 +3,18 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
-import { RESPONSE_SCHEMA, SYSTEM_INSTRUCTION } from './lib/gemini-config.mjs';
+import {
+  RESPONSE_SCHEMA,
+  SYSTEM_INSTRUCTION,
+  TEXT_SYSTEM_INSTRUCTION,
+  buildTextPrompt,
+} from './lib/gemini-config.mjs';
 import {
   normalizeAndValidateResult,
   stripJsonFences,
+  stripResinCode,
   validateClassifyRequest,
+  validateClassifyTextRequest,
 } from './lib/validation.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -105,26 +112,13 @@ function createGenAIClient() {
   });
 }
 
-async function callGeminiOnce(ai, imageBase64, mimeType) {
+async function callGeminiOnce(ai, { parts, systemInstruction }) {
   const response = await withTimeout(
     ai.models.generateContent({
       model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-      contents: {
-        role: 'user',
-        parts: [
-          {
-            inlineData: {
-              mimeType,
-              data: imageBase64,
-            },
-          },
-          {
-            text: 'Identifikasi sampah utama pada foto ini dan kembalikan hasilnya dalam format JSON sesuai skema.',
-          },
-        ],
-      },
+      contents: { role: 'user', parts },
       config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
+        systemInstruction,
         temperature: 0.2,
         responseMimeType: 'application/json',
         responseSchema: RESPONSE_SCHEMA,
@@ -142,25 +136,16 @@ async function callGeminiOnce(ai, imageBase64, mimeType) {
   return normalizeAndValidateResult(parsed);
 }
 
-export const app = express();
-app.disable('x-powered-by');
-app.set('trust proxy', 1);
-app.use(express.json({ limit: '15mb' }));
-
-// Health check endpoint
-app.get('/api/health', (_req, res) => {
-  res.status(200).json({ status: 'ok' });
-});
-
-// Classification endpoint
-app.post('/api/classify', checkRateLimit, async (req, res) => {
-  const validation = validateClassifyRequest(req.body);
-  if (!validation.ok) {
-    return res.status(400).json({ error: validation.error, detail: validation.detail });
-  }
-  const { imageBase64 } = req.body;
-  const { mimeType } = validation;
-
+/**
+ * Menjalankan klasifikasi ke Gemini (dengan satu kali retry) lalu menjawab request.
+ * Dipakai bersama oleh jalur foto dan jalur teks.
+ *
+ * @param res            respons Express
+ * @param options.parts  bagian isi pesan untuk Gemini
+ * @param options.systemInstruction  instruksi sistem
+ * @param options.postProcess        (opsional) penyesuaian hasil sebelum dikirim
+ */
+async function respondWithClassification(res, { parts, systemInstruction, postProcess }) {
   let ai;
   try {
     ai = createGenAIClient();
@@ -175,8 +160,8 @@ app.post('/api/classify', checkRateLimit, async (req, res) => {
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     try {
-      const result = await callGeminiOnce(ai, imageBase64, mimeType);
-      return res.status(200).json(result);
+      const result = await callGeminiOnce(ai, { parts, systemInstruction });
+      return res.status(200).json(postProcess ? postProcess(result) : result);
     } catch (err) {
       lastError = err;
       console.error(
@@ -195,14 +180,57 @@ app.post('/api/classify', checkRateLimit, async (req, res) => {
 
   if (errorMessage.includes('GEMINI_TIMEOUT')) {
     return res.status(504).json({
-      error: 'Analisis foto melebihi batas waktu 20 detik. Silakan coba lagi.',
+      error: 'Analisis melebihi batas waktu 20 detik. Silakan coba lagi.',
       detail: errorDetail,
     });
   }
 
   return res.status(502).json({
-    error: 'Gagal menganalisis foto sampah. Silakan coba beberapa saat lagi.',
+    error: 'Gagal menganalisis sampah. Silakan coba beberapa saat lagi.',
     detail: errorDetail,
+  });
+}
+
+export const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '15mb' }));
+
+// Health check endpoint
+app.get('/api/health', (_req, res) => {
+  res.status(200).json({ status: 'ok' });
+});
+
+// Klasifikasi dari foto
+app.post('/api/classify', checkRateLimit, async (req, res) => {
+  const validation = validateClassifyRequest(req.body);
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error, detail: validation.detail });
+  }
+
+  return respondWithClassification(res, {
+    parts: [
+      { inlineData: { mimeType: validation.mimeType, data: req.body.imageBase64 } },
+      {
+        text: 'Identifikasi sampah utama pada foto ini dan kembalikan hasilnya dalam format JSON sesuai skema.',
+      },
+    ],
+    systemInstruction: SYSTEM_INSTRUCTION,
+  });
+});
+
+// Klasifikasi dari teks (tanpa foto). Memakai pembatas laju yang sama dengan jalur foto.
+app.post('/api/classify-text', checkRateLimit, async (req, res) => {
+  const validation = validateClassifyTextRequest(req.body);
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error, detail: validation.detail });
+  }
+
+  return respondWithClassification(res, {
+    parts: [{ text: buildTextPrompt(validation.text) }],
+    systemInstruction: TEXT_SYSTEM_INSTRUCTION,
+    // Tanpa foto, kode resin tidak mungkin terbaca, jadi tidak boleh ada.
+    postProcess: stripResinCode,
   });
 });
 

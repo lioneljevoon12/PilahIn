@@ -115,7 +115,7 @@ void main() {
   group('ClassifyException', () {
     test('foto bermasalah tidak boleh dicoba ulang dengan foto yang sama', () {
       const e = ClassifyException(ErrorKind.invalidFile, 't', 'm');
-      expect(e.canRetryCurrentImage, isFalse);
+      expect(e.canRetry, isFalse);
       expect(e.isTransient, isFalse);
     });
 

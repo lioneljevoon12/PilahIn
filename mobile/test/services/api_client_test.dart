@@ -1,82 +1,12 @@
-﻿import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pilahin/core/errors.dart';
 import 'package:pilahin/models/enums.dart';
-import 'package:pilahin/models/prepared_image.dart';
 import 'package:pilahin/services/api_client.dart';
 
-typedef FakeHandler = Future<ResponseBody> Function(RequestOptions options);
-
-/// Adapter HTTP palsu: mencatat jumlah panggilan dan menjawab sesuai [handler].
-class FakeAdapter implements HttpClientAdapter {
-  FakeAdapter(this.handler);
-
-  final FakeHandler handler;
-  int calls = 0;
-  RequestOptions? lastRequest;
-
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) {
-    calls++;
-    lastRequest = options;
-    return handler(options);
-  }
-
-  @override
-  void close({bool force = false}) {}
-}
-
-ResponseBody jsonResponse(int status, Object? body) => ResponseBody.fromString(
-      jsonEncode(body),
-      status,
-      headers: {
-        Headers.contentTypeHeader: [Headers.jsonContentType],
-      },
-    );
-
-Map<String, Object?> validResult() => {
-      'item_name': 'Botol plastik PET',
-      'category': 'anorganik',
-      'confidence': 'tinggi',
-      'disposal_steps': ['Bilas.', 'Pipihkan.'],
-      'recycle_tips': ['Jadikan pot.'],
-      'impact_fact': 'Fakta.',
-    };
-
-final image = PreparedImage(
-  base64: 'QUJD',
-  mimeType: 'image/jpeg',
-  previewBytes: Uint8List.fromList([1, 2, 3]),
-);
-
-({ApiClient client, FakeAdapter adapter}) buildClient(
-  FakeHandler handler, {
-  bool online = true,
-  int maxRetries = 1,
-  Duration requestTimeout = const Duration(seconds: 5),
-}) {
-  final adapter = FakeAdapter(handler);
-  final dio = Dio(BaseOptions(baseUrl: 'http://test.local'))..httpClientAdapter = adapter;
-  final client = ApiClient(
-    dio: dio,
-    isOnline: () async => online,
-    retryDelay: Duration.zero,
-    maxRetries: maxRetries,
-    requestTimeout: requestTimeout,
-  );
-  return (client: client, adapter: adapter);
-}
-
-Matcher failsWith(ErrorKind kind) =>
-    throwsA(isA<ClassifyException>().having((e) => e.kind, 'kind', kind));
+import '../helpers/fake_http.dart';
 
 void main() {
   group('ApiClient.classify', () {
@@ -206,6 +136,86 @@ void main() {
     });
   });
 
+  group('ApiClient.classifyText', () {
+    test('200 → ClassificationResult, memanggil /api/classify-text dengan body {text}', () async {
+      final t = buildClient((_) async => jsonResponse(200, validResult()));
+      final result = await t.client.classifyText('kardus pizza bekas');
+      expect(result.itemName, 'Botol plastik PET');
+      final request = t.adapter.lastRequest!;
+      expect(request.method, 'POST');
+      expect(request.path, '/api/classify-text');
+      expect(request.data, {'text': 'kardus pizza bekas'});
+      expect(request.contentType, contains('application/json'));
+    });
+
+    test('tidak mengirim field foto', () async {
+      final t = buildClient((_) async => jsonResponse(200, validResult()));
+      await t.client.classifyText('kaleng');
+      final data = t.adapter.lastRequest!.data as Map;
+      expect(data.containsKey('imageBase64'), isFalse);
+      expect(data.containsKey('mimeType'), isFalse);
+    });
+
+    test('400 → invalidFile dengan judul "Teks tidak valid", tidak diulang', () async {
+      final t = buildClient((_) async => jsonResponse(400, {'error': 'Teks terlalu pendek.'}));
+      try {
+        await t.client.classifyText('a');
+        fail('seharusnya gagal');
+      } on ClassifyException catch (e) {
+        expect(e.kind, ErrorKind.invalidFile);
+        expect(e.title, 'Teks tidak valid');
+        expect(e.message, 'Teks terlalu pendek.');
+      }
+      expect(t.adapter.calls, 1);
+    });
+
+    test('429 → rateLimit dengan pesan yang tidak menyebut foto', () async {
+      final t = buildClient((_) async => jsonResponse(429, {'error': 'x'}));
+      try {
+        await t.client.classifyText('kaleng');
+        fail('seharusnya gagal');
+      } on ClassifyException catch (e) {
+        expect(e.kind, ErrorKind.rateLimit);
+        expect(e.message.toLowerCase(), isNot(contains('foto')));
+      }
+      expect(t.adapter.calls, 1);
+    });
+
+    test('500 → serverError "Gagal menganalisis teks", diulang satu kali', () async {
+      final t = buildClient((_) async => jsonResponse(500, <String, Object?>{}));
+      try {
+        await t.client.classifyText('kaleng');
+        fail('seharusnya gagal');
+      } on ClassifyException catch (e) {
+        expect(e.kind, ErrorKind.serverError);
+        expect(e.title, 'Gagal menganalisis teks');
+      }
+      expect(t.adapter.calls, 2);
+    });
+
+    test('offline → offline, server tidak dipanggil', () async {
+      final t = buildClient((_) async => jsonResponse(200, validResult()), online: false);
+      await expectLater(t.client.classifyText('kaleng'), failsWith(ErrorKind.offline));
+      expect(t.adapter.calls, 0);
+    });
+
+    test('permintaan menggantung → timeout', () async {
+      final never = Completer<ResponseBody>();
+      final t = buildClient(
+        (_) => never.future,
+        maxRetries: 0,
+        requestTimeout: const Duration(milliseconds: 50),
+      );
+      await expectLater(t.client.classifyText('kaleng'), failsWith(ErrorKind.timeout));
+    });
+
+    test('jalur foto tetap memakai /api/classify', () async {
+      final t = buildClient((_) async => jsonResponse(200, validResult()));
+      await t.client.classify(image);
+      expect(t.adapter.lastRequest!.path, '/api/classify');
+    });
+  });
+
   group('mapStatusToException', () {
     test('413 â†’ invalidFile', () {
       expect(mapStatusToException(413, null).kind, ErrorKind.invalidFile);
@@ -215,6 +225,13 @@ void main() {
       final e = mapStatusToException(418, null);
       expect(e.kind, ErrorKind.serverError);
       expect(e.detail, 'HTTP 418');
+    });
+
+    test('isText mengganti kata foto menjadi teks', () {
+      expect(mapStatusToException(400, null, isText: true).title, 'Teks tidak valid');
+      expect(mapStatusToException(400, null).title, 'Foto tidak valid');
+      expect(mapStatusToException(500, null, isText: true).title, 'Gagal menganalisis teks');
+      expect(mapStatusToException(500, null).title, 'Gagal menganalisis foto');
     });
 
     test('body bukan Map tidak membuat crash', () {

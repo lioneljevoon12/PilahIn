@@ -16,8 +16,8 @@ class ClassifyException implements Exception {
   final String message;
   final String? detail;
 
-  /// Foto yang sama boleh dicoba ulang, kecuali jika fotonya sendiri yang bermasalah.
-  bool get canRetryCurrentImage => kind != ErrorKind.invalidFile;
+  /// Input yang sama (foto atau teks) boleh dicoba ulang, kecuali jika inputnya sendiri yang bermasalah.
+  bool get canRetry => kind != ErrorKind.invalidFile;
 
   /// Kegagalan sementara yang layak dicoba otomatis satu kali lagi.
   bool get isTransient =>

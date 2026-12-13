@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pilahin/core/errors.dart';
 import 'package:pilahin/core/theme.dart';
 import 'package:pilahin/models/classification_result.dart';
@@ -32,6 +33,8 @@ ClassificationResult _result({
     );
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   group('HomeScreen', () {
     testWidgets('menampilkan judul, kedua tombol, dan panduan 4 kategori', (tester) async {
       await tester.pumpWidget(_host(const HomeScreen()));

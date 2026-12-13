@@ -14,7 +14,8 @@ typedef ConnectivityCheck = Future<bool> Function();
 /// Memetakan respons non-2xx dari server ke [ClassifyException].
 ///
 /// Dipisah sebagai fungsi tersendiri agar mudah dites. Tabelnya mengikuti PRD bagian 5.
-ClassifyException mapStatusToException(int status, Object? body) {
+/// [isText] mengubah judul dan pesan agar menyebut "teks" alih-alih "foto".
+ClassifyException mapStatusToException(int status, Object? body, {bool isText = false}) {
   String? serverMessage;
   String? serverDetail;
   if (body is Map) {
@@ -24,26 +25,30 @@ ClassifyException mapStatusToException(int status, Object? body) {
     if (detail is String && detail.trim().isNotEmpty) serverDetail = detail.trim();
   }
 
+  final input = isText ? 'teks' : 'foto';
+
   switch (status) {
     case 400:
       return ClassifyException(
         ErrorKind.invalidFile,
-        'Foto tidak valid',
-        serverMessage ?? 'Foto tidak dapat diproses oleh server.',
+        isText ? 'Teks tidak valid' : 'Foto tidak valid',
+        serverMessage ?? (isText ? 'Teks tidak dapat diproses oleh server.' : 'Foto tidak dapat diproses oleh server.'),
         detail: serverDetail,
       );
     case 413:
       return ClassifyException(
         ErrorKind.invalidFile,
-        'Foto tidak valid',
-        serverMessage ?? 'Ukuran foto melebihi batas yang diizinkan.',
+        isText ? 'Teks tidak valid' : 'Foto tidak valid',
+        serverMessage ?? 'Ukuran data melebihi batas yang diizinkan.',
         detail: serverDetail,
       );
     case 429:
-      return const ClassifyException(
+      return ClassifyException(
         ErrorKind.rateLimit,
         'Terlalu banyak permintaan',
-        'Kamu mengirim terlalu banyak foto dalam satu menit. Tunggu sebentar lalu coba lagi.',
+        isText
+            ? 'Kamu mengirim terlalu banyak permintaan dalam satu menit. Tunggu sebentar lalu coba lagi.'
+            : 'Kamu mengirim terlalu banyak foto dalam satu menit. Tunggu sebentar lalu coba lagi.',
       );
     case 504:
       return ClassifyException(
@@ -55,14 +60,14 @@ ClassifyException mapStatusToException(int status, Object? body) {
     default:
       return ClassifyException(
         ErrorKind.serverError,
-        'Gagal menganalisis foto',
-        serverMessage ?? 'Server mengalami kendala saat menganalisis foto.',
+        'Gagal menganalisis $input',
+        serverMessage ?? 'Server mengalami kendala saat menganalisis $input.',
         detail: serverDetail ?? 'HTTP $status',
       );
   }
 }
 
-/// Klien untuk `POST /api/classify`.
+/// Klien untuk `POST /api/classify` (foto) dan `POST /api/classify-text` (teks).
 class ApiClient {
   ApiClient({
     required Dio dio,
@@ -83,12 +88,33 @@ class ApiClient {
   final int _maxRetries;
 
   /// Mengklasifikasi foto. Kegagalan sementara (timeout, respons rusak, error server)
-  /// dicoba ulang otomatis; offline, foto tidak valid, dan rate limit tidak.
-  Future<ClassificationResult> classify(PreparedImage image) async {
+  /// dicoba ulang otomatis; offline, input tidak valid, dan rate limit tidak.
+  Future<ClassificationResult> classify(PreparedImage image) {
+    return _withRetry(
+      path: '/api/classify',
+      body: {'imageBase64': image.base64, 'mimeType': image.mimeType},
+      isText: false,
+    );
+  }
+
+  /// Mengklasifikasi benda dari deskripsi teks (tanpa foto).
+  Future<ClassificationResult> classifyText(String text) {
+    return _withRetry(
+      path: '/api/classify-text',
+      body: {'text': text},
+      isText: true,
+    );
+  }
+
+  Future<ClassificationResult> _withRetry({
+    required String path,
+    required Map<String, Object?> body,
+    required bool isText,
+  }) async {
     ClassifyException? lastError;
     for (var attempt = 0; attempt <= _maxRetries; attempt++) {
       try {
-        return await _attempt(image);
+        return await _attempt(path, body, isText: isText);
       } on ClassifyException catch (e) {
         lastError = e;
         if (!e.isTransient) rethrow;
@@ -100,7 +126,11 @@ class ApiClient {
     throw lastError!;
   }
 
-  Future<ClassificationResult> _attempt(PreparedImage image) async {
+  Future<ClassificationResult> _attempt(
+    String path,
+    Map<String, Object?> body, {
+    required bool isText,
+  }) async {
     if (!await _isOnline()) {
       throw const ClassifyException(
         ErrorKind.offline,
@@ -118,8 +148,8 @@ class ApiClient {
 
     try {
       final response = await _dio.post<Object?>(
-        '/api/classify',
-        data: {'imageBase64': image.base64, 'mimeType': image.mimeType},
+        path,
+        data: body,
         cancelToken: cancelToken,
         options: Options(
           contentType: Headers.jsonContentType,
@@ -133,15 +163,19 @@ class ApiClient {
       if (status >= 200 && status < 300) {
         return ClassificationResult.fromJson(response.data);
       }
-      throw mapStatusToException(status, response.data);
+      throw mapStatusToException(status, response.data, isText: isText);
     } on DioException catch (e) {
-      throw _mapDioException(e, timedOut: timedOut);
+      throw _mapDioException(e, timedOut: timedOut, isText: isText);
     } finally {
       timer.cancel();
     }
   }
 
-  ClassifyException _mapDioException(DioException e, {required bool timedOut}) {
+  ClassifyException _mapDioException(
+    DioException e, {
+    required bool timedOut,
+    required bool isText,
+  }) {
     final isTimeout = timedOut ||
         e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.sendTimeout ||
@@ -166,7 +200,7 @@ class ApiClient {
 
     return ClassifyException(
       ErrorKind.serverError,
-      'Gagal menganalisis gambar',
+      isText ? 'Gagal menganalisis teks' : 'Gagal menganalisis gambar',
       'Terjadi kendala saat menganalisis sampah. Silakan coba lagi.',
       detail: '${e.type.name}: ${e.message ?? e.error ?? ''}',
     );

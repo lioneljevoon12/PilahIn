@@ -63,6 +63,7 @@ Jika tidak ada kredensial sama sekali, `POST /api/classify` menjawab `500` denga
 |---|---|---|
 | GET | `/api/health` | Cek hidup: `{"status":"ok"}` |
 | POST | `/api/classify` | Klasifikasi satu foto sampah |
+| POST | `/api/classify-text` | Klasifikasi satu benda dari deskripsi teks (tanpa foto) |
 
 Semua jalur `/api/*` selalu menjawab JSON, termasuk saat error. Error berbentuk `{ "error": "...", "detail": "..." }`.
 
@@ -114,6 +115,23 @@ Field kemasan dan kreasi bersifat tambahan, sehingga klien lama yang mengabaikan
 
 Kode status: `200` sukses, `400` foto/body tidak valid, `413` body terlalu besar, `429` melewati batas permintaan, `500` kredensial Gemini belum siap, `502` model gagal, `504` model melewati batas waktu 20 detik.
 
+`POST /api/classify-text`, body JSON:
+
+```json
+{ "text": "kardus pizza bekas" }
+```
+
+- `text` harus string. Spasi dan baris baru beruntun dirapikan menjadi satu spasi, lalu panjangnya harus **2 sampai 200 karakter**; di luar itu `400`.
+- Respons dan kode statusnya sama dengan `/api/classify`, dengan satu perbedaan: `packaging.resin_code` selalu `null` karena tidak ada label yang bisa dibaca.
+- Teks pengguna diperlakukan sebagai **data, bukan instruksi**: dibungkus sebagai string JSON ter-escape dan prompt menyuruh model mengabaikan perintah di dalamnya. Teks yang bukan nama benda sampah atau terlalu ambigu (mis. "plastik" saja) menghasilkan `tidak_yakin`.
+- Berbagi pembatas laju yang sama (20 permintaan per menit per IP) dengan `/api/classify`.
+
+Contoh:
+
+```powershell
+Invoke-RestMethod -Uri http://localhost:8080/api/classify-text -Method Post -ContentType "application/json" -Body '{"text":"kardus pizza bekas"}'
+```
+
 ## Menjalankan web app
 
 Build web lalu jalankan server (server melayani hasil build di port yang sama):
@@ -155,6 +173,12 @@ Alamat backend diatur lewat `--dart-define=API_BASE_URL=...`. Bawaannya `http://
 Build debug mengizinkan HTTP biasa agar bisa terhubung ke server lokal. Build rilis tidak, jadi backend untuk rilis wajib HTTPS.
 
 Jika app tampil **layar hitam di emulator** (terjadi saat emulator memakai Impeller dengan OpenGLES), jalankan dengan `flutter run --no-enable-impeller`. HP asli tidak terpengaruh. Emulator juga berat di komputer ber-RAM kecil; HP asli lewat USB jauh lebih lancar.
+
+Fitur di dalam app:
+
+- **Foto atau teks.** Ambil foto, pilih dari galeri, atau ketik nama benda di beranda.
+- **Riwayat** (tab Riwayat): daftar benda yang pernah dipilah, hitungan hari ini, total, rincian per kategori, dan **streak harian**. Hari dihitung menurut kalender **WIB (UTC+7)**, bukan zona waktu HP. Hasil `tidak_yakin` tidak dicatat.
+- **Penyimpanan lokal.** Riwayat (maksimal 200 entri, yang terlama dibuang) disimpan di perangkat lewat `shared_preferences` pada kunci `pilahin.history.v1`. Yang tersimpan hanya teks (nama benda, kategori, bahan, sumber, waktu), **tidak pernah foto**. Tombol "Hapus riwayat" menghapusnya.
 
 Tes dan analisis kode:
 

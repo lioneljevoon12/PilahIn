@@ -27,6 +27,9 @@ abstract final class AppConfig {
   ];
   static const List<String> allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp'];
 
+  static const int minTextLength = 2;
+  static const int maxTextLength = 200;
+
   static const List<String> loadingMessages = [
     'Mengenali benda...',
     'Menyiapkan cara membuang...',

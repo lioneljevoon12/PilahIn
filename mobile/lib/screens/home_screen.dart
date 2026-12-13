@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/category_meta.dart';
+import '../core/config.dart';
 import '../core/theme.dart';
 import '../models/enums.dart';
+import '../state/history_provider.dart';
 import '../state/providers.dart';
 import '../widgets/common.dart';
 
@@ -13,7 +16,7 @@ class HomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sortedCount = ref.watch(appControllerProvider.select((s) => s.sortedCount));
+    final sortedCount = ref.watch(statsProvider.select((s) => s.today));
     final controller = ref.read(appControllerProvider.notifier);
 
     return Column(
@@ -64,6 +67,10 @@ class HomeScreen extends ConsumerWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: AppColors.textMuted),
               ),
+              const SizedBox(height: 16),
+              const _OrDivider(),
+              const SizedBox(height: 16),
+              const _TextInputBox(),
             ],
           ),
         ),
@@ -244,6 +251,129 @@ class _GuideCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _OrDivider extends StatelessWidget {
+  const _OrDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ExcludeSemantics(
+      child: Row(
+        children: [
+          Expanded(child: Divider(color: AppColors.border, height: 1)),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              'atau',
+              style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+            ),
+          ),
+          Expanded(child: Divider(color: AppColors.border, height: 1)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Kolom untuk mengetik nama benda, sebagai alternatif foto.
+class _TextInputBox extends ConsumerStatefulWidget {
+  const _TextInputBox();
+
+  @override
+  ConsumerState<_TextInputBox> createState() => _TextInputBoxState();
+}
+
+class _TextInputBoxState extends ConsumerState<_TextInputBox> {
+  final TextEditingController _controller = TextEditingController();
+  final FocusNode _focus = FocusNode();
+  bool _canSend = false;
+
+  static String _normalize(String raw) => raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onChanged);
+  }
+
+  void _onChanged() {
+    final canSend = _normalize(_controller.text).length >= AppConfig.minTextLength;
+    if (canSend != _canSend) setState(() => _canSend = canSend);
+  }
+
+  void _send() {
+    if (!_canSend) return;
+    final text = _controller.text;
+    _focus.unfocus();
+    _controller.clear();
+    ref.read(appControllerProvider.notifier).classifyText(text);
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onChanged);
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: const BorderSide(color: AppColors.borderStrong),
+    );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            focusNode: _focus,
+            maxLength: AppConfig.maxTextLength,
+            maxLengthEnforcement: MaxLengthEnforcement.enforced,
+            textInputAction: TextInputAction.send,
+            textCapitalization: TextCapitalization.sentences,
+            onSubmitted: (_) => _send(),
+            style: const TextStyle(fontSize: 15, color: AppColors.text),
+            decoration: InputDecoration(
+              hintText: 'Contoh: kardus pizza bekas',
+              hintStyle: const TextStyle(fontSize: 14, color: AppColors.textMuted),
+              counterText: '',
+              filled: true,
+              fillColor: Colors.white,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              enabledBorder: border,
+              border: border,
+              focusedBorder: border.copyWith(
+                borderSide: const BorderSide(color: AppColors.brand, width: 2),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 48,
+          height: 48,
+          child: IconButton.filled(
+            tooltip: 'Kirim',
+            onPressed: _canSend ? _send : null,
+            icon: const Icon(Icons.send_rounded, size: 20),
+            style: IconButton.styleFrom(
+              backgroundColor: AppColors.brand,
+              foregroundColor: Colors.white,
+              disabledBackgroundColor: AppColors.border,
+              disabledForegroundColor: AppColors.textMuted,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

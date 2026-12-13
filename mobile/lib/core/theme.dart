@@ -63,5 +63,22 @@ ThemeData buildTheme({bool useGoogleFonts = true}) {
       bodyColor: AppColors.text,
       displayColor: AppColors.text,
     ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: AppColors.mintBorder,
+      iconTheme: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return IconThemeData(color: selected ? AppColors.heading : AppColors.textMuted);
+      }),
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return TextStyle(
+          fontSize: 12,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          color: selected ? AppColors.heading : AppColors.textMuted,
+        );
+      }),
+    ),
   );
 }

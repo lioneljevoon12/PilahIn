@@ -11,11 +11,15 @@ class ErrorScreen extends StatelessWidget {
     required this.error,
     required this.onRetry,
     required this.onGoHome,
+    this.secondaryLabel = 'Pilih Foto Lain',
   });
 
   final ClassifyException error;
   final VoidCallback onRetry;
   final VoidCallback onGoHome;
+
+  /// Label tombol kembali: "Pilih Foto Lain" untuk foto, "Ketik Benda Lain" untuk teks.
+  final String secondaryLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -130,13 +134,13 @@ class ErrorScreen extends StatelessWidget {
             PrimaryButton(
               icon: Icons.refresh_rounded,
               label: 'Coba Lagi',
-              onPressed: error.canRetryCurrentImage ? onRetry : onGoHome,
+              onPressed: error.canRetry ? onRetry : onGoHome,
             ),
-            if (error.canRetryCurrentImage) ...[
+            if (error.canRetry) ...[
               const SizedBox(height: 10),
               SecondaryButton(
                 icon: Icons.arrow_back_rounded,
-                label: 'Pilih Foto Lain',
+                label: secondaryLabel,
                 onPressed: onGoHome,
                 height: 48,
                 compact: true,

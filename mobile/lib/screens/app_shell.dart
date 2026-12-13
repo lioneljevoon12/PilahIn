@@ -5,8 +5,10 @@ import '../core/theme.dart';
 import '../state/app_controller.dart';
 import '../state/app_state.dart';
 import '../state/providers.dart';
+import '../state/tab_state.dart';
 import '../widgets/common.dart';
 import 'error_screen.dart';
+import 'history_screen.dart';
 import 'home_screen.dart';
 import 'loading_screen.dart';
 import 'result_screen.dart';
@@ -18,17 +20,50 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appControllerProvider);
+    final tab = ref.watch(tabProvider);
     final controller = ref.read(appControllerProvider.notifier);
     final isLoading = state.view == AppView.loading;
+    final onBeranda = tab == AppTab.beranda;
+
+    void goHome() {
+      ref.read(tabProvider.notifier).select(AppTab.beranda);
+      controller.reset();
+    }
 
     return PopScope(
-      // Tombol kembali sistem: dari hasil/error kembali ke beranda, bukan keluar app.
-      canPop: state.view == AppView.home,
+      // Tombol kembali sistem: dari tab Riwayat kembali ke Beranda; dari hasil/error
+      // kembali ke beranda. Hanya dari beranda yang kosong app boleh tertutup.
+      canPop: onBeranda && state.view == AppView.home,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) controller.reset();
+        if (didPop) return;
+        if (!onBeranda) {
+          ref.read(tabProvider.notifier).select(AppTab.beranda);
+        } else {
+          controller.reset();
+        }
       },
       child: Scaffold(
         backgroundColor: AppColors.page,
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: tab.index,
+          // Selama memuat, pindah tab diabaikan agar hasil tidak "hilang" di belakang layar.
+          onDestinationSelected: (index) {
+            if (isLoading) return;
+            ref.read(tabProvider.notifier).select(AppTab.values[index]);
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home_rounded),
+              label: 'Beranda',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.history_rounded),
+              selectedIcon: Icon(Icons.history_rounded),
+              label: 'Riwayat',
+            ),
+          ],
+        ),
         body: SafeArea(
           // Align (bukan Center) agar konten pendek menempel di atas, bukan terpusat vertikal.
           child: Align(
@@ -40,7 +75,7 @@ class AppShell extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _Header(onGoHome: controller.reset, disabled: isLoading),
+                    _Header(onGoHome: goHome, disabled: isLoading),
                     const SizedBox(height: 8),
                     AnimatedSwitcher(
                       duration: const Duration(milliseconds: 250),
@@ -60,8 +95,8 @@ class AppShell extends ConsumerWidget {
                         children: [...previous, ?current],
                       ),
                       child: KeyedSubtree(
-                        key: ValueKey(state.view),
-                        child: _buildBody(state, controller),
+                        key: ValueKey('${tab.name}-${state.view.name}'),
+                        child: _buildBody(tab, state, controller),
                       ),
                     ),
                     const _Footer(),
@@ -75,7 +110,9 @@ class AppShell extends ConsumerWidget {
     );
   }
 
-  Widget _buildBody(AppState state, AppController controller) {
+  Widget _buildBody(AppTab tab, AppState state, AppController controller) {
+    if (tab == AppTab.riwayat) return const HistoryScreen();
+
     switch (state.view) {
       case AppView.home:
         return const HomeScreen();
@@ -94,8 +131,9 @@ class AppShell extends ConsumerWidget {
         if (error == null) return const HomeScreen();
         return ErrorScreen(
           error: error,
-          onRetry: controller.retryCurrentImage,
+          onRetry: controller.retry,
           onGoHome: controller.reset,
+          secondaryLabel: state.isTextInput ? 'Ketik Benda Lain' : 'Pilih Foto Lain',
         );
     }
   }
