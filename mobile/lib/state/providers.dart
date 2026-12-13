@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/config.dart';
+import 'server_address_provider.dart';
 import '../services/api_client.dart';
 import '../services/auth_service.dart';
 import '../services/image_service.dart';
@@ -20,7 +21,7 @@ final connectivityCheckProvider = Provider<ConnectivityCheck>((ref) {
 final dioProvider = Provider<Dio>((ref) {
   return Dio(
     BaseOptions(
-      baseUrl: AppConfig.apiBaseUrl,
+      baseUrl: ref.watch(effectiveApiBaseUrlProvider),
       connectTimeout: AppConfig.requestTimeout,
       sendTimeout: AppConfig.requestTimeout,
       receiveTimeout: AppConfig.requestTimeout,

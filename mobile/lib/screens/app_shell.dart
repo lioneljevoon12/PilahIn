@@ -1,16 +1,20 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/config.dart';
 import '../core/theme.dart';
 import '../models/material_price.dart';
-import '../services/link_opener.dart';
+import '../core/sharing.dart';
 import '../state/app_controller.dart';
+import '../state/action_providers.dart';
 import '../state/app_state.dart';
 import '../state/price_providers.dart';
 import '../state/providers.dart';
 import '../state/tab_state.dart';
 import '../widgets/common.dart';
+import '../widgets/server_settings_dialog.dart';
+import '../state/server_address_provider.dart';
 import 'audit_screen.dart';
 import 'audit_setup_screen.dart';
 import 'clarify_screen.dart';
@@ -31,6 +35,8 @@ class AppShell extends ConsumerWidget {
     // Dibaca sejak awal agar harga sudah siap saat hasil pertama tampil. Gagal = tanpa harga.
     final prices = ref.watch(pricesProvider).valueOrNull;
     final controller = ref.read(appControllerProvider.notifier);
+    final share = ref.read(shareTextProvider);
+    final openLink = ref.read(linkOpenerProvider);
     final isLoading = state.view == AppView.loading;
     final onBeranda = tab == AppTab.beranda;
 
@@ -105,7 +111,7 @@ class AppShell extends ConsumerWidget {
                       ),
                       child: KeyedSubtree(
                         key: ValueKey('${tab.name}-${state.view.name}'),
-                        child: _buildBody(tab, state, controller, prices),
+                        child: _buildBody(tab, state, controller, prices, share, openLink),
                       ),
                     ),
                     const _Footer(),
@@ -119,7 +125,14 @@ class AppShell extends ConsumerWidget {
     );
   }
 
-  Widget _buildBody(AppTab tab, AppState state, AppController controller, PriceTable? prices) {
+  Widget _buildBody(
+    AppTab tab,
+    AppState state,
+    AppController controller,
+    PriceTable? prices,
+    ShareText share,
+    LinkOpener openLink,
+  ) {
     if (tab == AppTab.riwayat) return const HistoryScreen();
 
     switch (state.view) {
@@ -159,7 +172,12 @@ class AppShell extends ConsumerWidget {
           onSortAnother: controller.reset,
           price: prices?.priceFor(result.material),
           cityName: prices?.cityName,
-          onOpenUrl: openExternalUrl,
+          onOpenUrl: openLink,
+          onFindNearby: () {
+            final nearby = nearbySearchFor(result.category);
+            if (nearby != null) openLink(nearby.uri.toString());
+          },
+          onShare: () => share(resultShareText(result)),
         );
       case AppView.error:
         final error = state.error;
@@ -238,13 +256,18 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _Footer extends StatelessWidget {
+class _Footer extends ConsumerWidget {
   const _Footer();
 
   @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(0, 32, 0, 24),
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Hanya build non-rilis: untuk mencoba APK dengan server di jaringan lokal.
+    final serverHost = kReleaseMode
+        ? null
+        : ref.watch(effectiveApiBaseUrlProvider).replaceFirst(RegExp(r'^https?://'), '');
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 32, 0, 24),
       child: Column(
         children: [
           Wrap(
@@ -281,11 +304,23 @@ class _Footer extends StatelessWidget {
               ),
             ],
           ),
-          SizedBox(height: 8),
-          Text(
+          const SizedBox(height: 8),
+          const Text(
             'PilahIn · Pilah sampah dari satu foto',
             style: TextStyle(fontSize: 12, color: AppColors.textMuted),
           ),
+          if (serverHost != null) ...[
+            const SizedBox(height: 4),
+            TextButton.icon(
+              onPressed: () => showServerSettingsDialog(context),
+              icon: const Icon(Icons.dns_outlined, size: 16),
+              label: Text('Server: $serverHost', overflow: TextOverflow.ellipsis),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.textMuted,
+                textStyle: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ],
         ],
       ),
     );

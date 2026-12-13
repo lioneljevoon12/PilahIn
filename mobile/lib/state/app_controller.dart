@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -11,6 +13,7 @@ import '../models/follow_up.dart';
 import '../models/history_entry.dart';
 import '../models/material_price.dart';
 import '../models/prepared_image.dart';
+import 'action_providers.dart';
 import 'app_state.dart';
 import 'history_provider.dart';
 import 'price_providers.dart';
@@ -184,6 +187,7 @@ class AppController extends Notifier<AppState> {
 
     final finalResult = provisional.withoutFollowUp();
     state = AppState(view: AppView.result, image: state.image, result: finalResult);
+    _haptic();
     await _record(finalResult, HistorySource.photo);
   }
 
@@ -229,6 +233,7 @@ class AppController extends Notifier<AppState> {
 
       final finalResult = result.withoutFollowUp();
       state = AppState(view: AppView.result, image: image, text: text, result: finalResult);
+      _haptic();
       await _record(finalResult, image != null ? HistorySource.photo : HistorySource.text);
     } on ClassifyException catch (e) {
       _fail(e, image: image, text: text, clarification: clarification, provisional: provisional);
@@ -248,6 +253,15 @@ class AppController extends Notifier<AppState> {
     }
   }
 
+  /// Getaran halus saat hasil muncul. Tidak menunggu dan tidak pernah memengaruhi alur.
+  void _haptic() {
+    try {
+      unawaited(ref.read(hapticProvider)().catchError((Object _) {}));
+    } catch (_) {
+      // Getaran tidak pernah boleh menggagalkan hasil.
+    }
+  }
+
   Future<void> _runAudit({required PreparedImage image, DeclaredBin? bin}) async {
     state = AppState(view: AppView.loading, image: image, isAudit: true, auditBin: bin);
 
@@ -260,6 +274,7 @@ class AppController extends Notifier<AppState> {
         auditBin: bin,
         isAudit: true,
       );
+      _haptic();
       await _recordAudit(result);
     } on ClassifyException catch (e) {
       _fail(e, image: image, isAudit: true, auditBin: bin);

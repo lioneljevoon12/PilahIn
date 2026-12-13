@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Build profile dipakai untuk mencoba APK di HP dengan server di jaringan lokal (HTTP biasa).
+         Build rilis tetap wajib HTTPS: manifest utama tidak mengizinkan HTTP biasa. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

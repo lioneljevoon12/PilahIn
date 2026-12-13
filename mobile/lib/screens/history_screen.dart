@@ -9,7 +9,9 @@ import '../core/value_estimate.dart';
 import '../models/material_price.dart';
 import '../models/enums.dart';
 import '../models/history_entry.dart';
+import '../core/sharing.dart';
 import '../state/account_controller.dart';
+import '../state/action_providers.dart';
 import '../state/history_provider.dart';
 import '../state/price_providers.dart';
 import '../state/tab_state.dart';
@@ -194,6 +196,16 @@ class _HistoryContent extends ConsumerWidget {
           _SavingsCard(savings: savings, cityName: table.cityName),
           const SizedBox(height: 16),
         ],
+        SecondaryButton(
+          icon: Icons.ios_share_rounded,
+          label: 'Bagikan ringkasan',
+          onPressed: () => ref.read(shareTextProvider)(
+            historyShareText(stats, savings: showSavings ? savings : null),
+          ),
+          height: 48,
+          compact: true,
+        ),
+        const SizedBox(height: 16),
         _CategoryBreakdown(stats: stats),
         const SizedBox(height: 20),
         Padding(

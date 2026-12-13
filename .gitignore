@@ -19,3 +19,8 @@ mobile/android/app/google-services.json
 **/google-services.json
 **/*-firebase-adminsdk-*.json
 **/service-account*.json
+
+# Penandatanganan rilis Android (Fase 9): keystore dan password tidak boleh masuk repo
+**/key.properties
+*.jks
+*.keystore

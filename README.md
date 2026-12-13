@@ -287,6 +287,68 @@ npm run test:rules
 
 Teks privasi di app: foto tidak pernah disimpan; riwayat disimpan di perangkat dan, jika pengguna masuk dengan Google, di akun Google-nya.
 
+## Mencoba APK di HP (server demo)
+
+Untuk mencoba app penuh **tanpa kredensial atau kuota Gemini**, jalankan server demo di komputer. Ini kode server PilahIn yang asli (validasi, aturan audit, `/api/prices` dengan data harga sungguhan, batas laju), tetapi Gemini diganti jawaban **simulasi**. Isi hasil AI (nama benda, langkah, tips) adalah data contoh, bukan keluaran model; jangan dipakai di produksi.
+
+```powershell
+cd frontend
+npm run server:demo        # port 8082 (ubah dengan DEMO_PORT)
+```
+
+Foto bergilir menampilkan semua kategori (PET, baterai/B3, organik, kardus, residu, dan satu hasil dengan pertanyaan lanjutan). Teks dipilih lewat kata kunci ("baterai", "kardus", "pisang", ...). Audit menampilkan campuran empat benda termasuk B3.
+
+Bangun APK uji (build **profile**: dikompilasi AOT sehingga cepat dan ringan, dan mengizinkan HTTP biasa ke jaringan lokal; build rilis tetap wajib HTTPS):
+
+```powershell
+cd mobile
+flutter build apk --profile --dart-define=API_BASE_URL=http://<IP-KOMPUTER>:8082
+```
+
+Hasilnya `mobile/build/app/outputs/flutter-apk/app-profile.apk`. Cara tahu IP komputer: `ipconfig`, lihat "IPv4 Address" pada adapter Wi-Fi. Pasang di HP dengan menyalin berkas (izinkan "pasang dari sumber tidak dikenal") atau `adb install -r app-profile.apk`.
+
+Agar HP bisa terhubung:
+
+- HP dan komputer harus di **Wi-Fi yang sama**.
+- Saat server demo pertama kali jalan, Windows meminta izin firewall untuk Node.js: izinkan untuk **jaringan privat**.
+- Alamat IP komputer bisa berganti. **Tidak perlu build ulang**: di footer app ada tautan **"Server: …"**. Ketuk untuk mengganti alamat, lalu **Tes koneksi** untuk memastikan HP bisa menjangkau server (pesannya menjelaskan kalau waktu habis atau ditolak). Tombol **Bawaan** mengembalikan alamat saat build. Pengaturan ini hanya ada di build non-rilis.
+- Alternatif tanpa Wi-Fi/firewall: sambungkan HP lewat USB (USB debugging aktif), jalankan `adb reverse tcp:8082 tcp:8082`, lalu isi alamat server dengan `http://127.0.0.1:8082`.
+
+Build ini ditandatangani dengan kunci debug. Itu cocok untuk uji pribadi dan sidik jari SHA-nya sama dengan yang didaftarkan di Firebase, tetapi **bukan untuk dibagikan luas atau Play Store**.
+
+## Fitur kecil dan rilis (Fase 9)
+
+- **Cari titik terdekat**: tombol di layar hasil yang membuka Google Maps (`https://www.google.com/maps/search/?api=1&query=...`), tanpa izin lokasi (Maps sendiri yang menentukan lokasi). Anorganik mencari "bank sampah"; B3 mencari "dropbox e-waste pengumpulan limbah B3". Organik dan residu tidak punya tujuan khusus, jadi tombolnya tidak muncul.
+- **Bagikan**: ringkasan hasil (nama benda, kategori, langkah pertama) dan, di Riwayat, ringkasan streak/total (plus perkiraan tabungan bila ada). **Hanya teks, tanpa foto.**
+- **Getaran halus** saat hasil muncul (foto, teks, audit). Tidak bergetar saat layar pertanyaan, memuat, atau galat. Perangkat tanpa getar tidak terpengaruh.
+- **Ikon dan splash**: ikon daur ulang hijau (sama dengan logo di app) lengkap dengan ikon adaptif Android, dan splash mint. Sumbernya `mobile/assets/icon/`; buat ulang dengan `dart run flutter_launcher_icons`.
+
+### Build rilis
+
+```powershell
+cd mobile
+flutter build apk --release --dart-define=API_BASE_URL=https://<server-produksi>
+```
+
+- `API_BASE_URL` rilis **wajib HTTPS** (backend di-deploy publik, mis. Cloud Run; `frontend/Dockerfile` sudah ada) dan server produksi berjalan dengan `REQUIRE_AUTH=true`.
+- **Penandatanganan rilis** memakai keystore milikmu sendiri, yang **tidak boleh di-commit** bersama passwordnya. Buat sekali:
+
+  ```powershell
+  keytool -genkey -v -keystore C:\jalan\aman\pilahin-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias pilahin
+  ```
+
+  lalu buat `mobile/android/key.properties` (sudah diabaikan git):
+
+  ```properties
+  storeFile=C:\\jalan\\aman\\pilahin-release.jks
+  storePassword=...
+  keyPassword=...
+  keyAlias=pilahin
+  ```
+
+  Tanpa `key.properties`, build rilis memakai kunci debug (hanya untuk uji lokal). Daftarkan SHA-1/SHA-256 keystore rilis di Firebase (Authentication Google dan App Check Play Integrity memakainya).
+- **Risiko yang perlu diketahui:** penghitung batas laju dan kuota harian ada di memori server, jadi hilang saat server restart dan tidak dibagi antar instance (batas berlaku per instance). App Check berbasis Play Integrity bisa menolak APK yang dipasang di luar Play Store; itu sebabnya `APPCHECK_ENFORCE` bawaannya mati.
+
 ## Data harga (perkiraan nilai rupiah)
 
 Setelah memindai botol PET, kardus, kaleng, dan sejenisnya, app bisa menampilkan perkiraan harga beli bank sampah/pengepul per kg, serta "tabungan sampah" di tab Riwayat.

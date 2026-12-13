@@ -11,6 +11,7 @@ import '../models/enums.dart';
 import '../models/material_price.dart';
 import '../models/packaging_info.dart';
 import '../models/upcycle_idea.dart';
+import '../core/sharing.dart';
 import '../widgets/common.dart';
 
 class ResultScreen extends StatelessWidget {
@@ -22,6 +23,8 @@ class ResultScreen extends StatelessWidget {
     this.price,
     this.cityName,
     this.onOpenUrl,
+    this.onFindNearby,
+    this.onShare,
   });
 
   final ClassificationResult result;
@@ -37,12 +40,20 @@ class ResultScreen extends StatelessWidget {
   /// Dipanggil saat tautan sumber diketuk.
   final ValueChanged<String>? onOpenUrl;
 
+  /// Membuka pencarian titik terdekat di Maps. Tombolnya hanya tampil untuk kategori yang punya
+  /// tujuan (anorganik: bank sampah, B3: titik pengumpulan), dan bila callback ini diberikan.
+  final VoidCallback? onFindNearby;
+
+  /// Membagikan ringkasan hasil (teks saja). `null` menyembunyikan tombolnya.
+  final VoidCallback? onShare;
+
   @override
   Widget build(BuildContext context) {
     final meta = categoryMeta[result.category]!;
     final confidence = confidenceStyles[result.confidence]!;
     final isB3 = result.category == WasteCategory.b3;
     final preview = previewBytes;
+    final nearby = nearbySearchFor(result.category);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -254,6 +265,26 @@ class ResultScreen extends StatelessWidget {
         ),
 
         const SizedBox(height: 20),
+        if (nearby != null && onFindNearby != null) ...[
+          SecondaryButton(
+            icon: Icons.place_outlined,
+            label: nearby.label,
+            onPressed: onFindNearby,
+            height: 48,
+            compact: true,
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (onShare != null) ...[
+          SecondaryButton(
+            icon: Icons.ios_share_rounded,
+            label: 'Bagikan',
+            onPressed: onShare,
+            height: 48,
+            compact: true,
+          ),
+          const SizedBox(height: 10),
+        ],
         PrimaryButton(
           icon: Icons.restart_alt_rounded,
           label: 'Pilah Sampah Lain',
