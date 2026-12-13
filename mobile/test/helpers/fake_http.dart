@@ -62,6 +62,7 @@ final image = PreparedImage(
   bool online = true,
   int maxRetries = 1,
   Duration requestTimeout = const Duration(seconds: 5),
+  AuthHeaderProvider? authHeaders,
 }) {
   final adapter = FakeAdapter(handler);
   final dio = Dio(BaseOptions(baseUrl: 'http://test.local'))..httpClientAdapter = adapter;
@@ -71,6 +72,7 @@ final image = PreparedImage(
     retryDelay: Duration.zero,
     maxRetries: maxRetries,
     requestTimeout: requestTimeout,
+    authHeaders: authHeaders,
   );
   return (client: client, adapter: adapter);
 }

@@ -13,6 +13,13 @@ import '../models/prepared_image.dart';
 /// Mengembalikan `true` jika perangkat punya jaringan.
 typedef ConnectivityCheck = Future<bool> Function();
 
+/// Header identitas (`Authorization`, `X-Firebase-AppCheck`) untuk satu permintaan. Kosong bila
+/// identitas belum siap. [forceRefresh] meminta token baru (setelah 401/403). Tidak boleh melempar.
+typedef AuthHeaderProvider = Future<Map<String, String>> Function({required bool forceRefresh});
+
+/// Pesan untuk pengguna saat server menolak identitas aplikasi.
+const String unauthorizedMessage = 'Tidak bisa memverifikasi aplikasi. Coba lagi nanti.';
+
 /// Memetakan respons non-2xx dari server ke [ClassifyException].
 ///
 /// Dipisah sebagai fungsi tersendiri agar mudah dites. Tabelnya mengikuti PRD bagian 5.
@@ -20,9 +27,12 @@ typedef ConnectivityCheck = Future<bool> Function();
 ClassifyException mapStatusToException(int status, Object? body, {bool isText = false}) {
   String? serverMessage;
   String? serverDetail;
+  String? serverCode;
   if (body is Map) {
     final error = body['error'];
     final detail = body['detail'];
+    final code = body['code'];
+    if (code is String && code.isNotEmpty) serverCode = code;
     if (error is String && error.trim().isNotEmpty) serverMessage = error.trim();
     if (detail is String && detail.trim().isNotEmpty) serverDetail = detail.trim();
   }
@@ -44,7 +54,22 @@ ClassifyException mapStatusToException(int status, Object? body, {bool isText = 
         serverMessage ?? 'Ukuran data melebihi batas yang diizinkan.',
         detail: serverDetail,
       );
+    case 401:
+    case 403:
+      return ClassifyException(
+        ErrorKind.unauthorized,
+        'Verifikasi aplikasi gagal',
+        unauthorizedMessage,
+        detail: serverDetail ?? 'HTTP $status',
+      );
     case 429:
+      if (serverCode == 'daily_quota') {
+        return ClassifyException(
+          ErrorKind.quotaExceeded,
+          'Batas harian tercapai',
+          serverMessage ?? 'Batas pemakaian harianmu sudah tercapai. Coba lagi besok.',
+        );
+      }
       return ClassifyException(
         ErrorKind.rateLimit,
         'Terlalu banyak permintaan',
@@ -78,8 +103,10 @@ class ApiClient {
     Duration requestTimeout = AppConfig.requestTimeout,
     Duration retryDelay = AppConfig.retryDelay,
     int maxRetries = AppConfig.maxRetries,
+    AuthHeaderProvider? authHeaders,
   })  : _dio = dio,
         _isOnline = isOnline,
+        _authHeaders = authHeaders,
         _requestTimeout = requestTimeout,
         _retryDelay = retryDelay,
         _maxRetries = maxRetries;
@@ -89,6 +116,7 @@ class ApiClient {
   final Duration _requestTimeout;
   final Duration _retryDelay;
   final int _maxRetries;
+  final AuthHeaderProvider? _authHeaders;
 
   /// Mengklasifikasi foto. Kegagalan sementara (timeout, respons rusak, error server)
   /// dicoba ulang otomatis; offline, input tidak valid, dan rate limit tidak.
@@ -172,35 +200,59 @@ class ApiClient {
       );
     }
 
-    final cancelToken = CancelToken();
-    var timedOut = false;
-    final timer = Timer(_requestTimeout, () {
-      timedOut = true;
-      cancelToken.cancel('timeout');
-    });
+    var forceRefresh = false;
+    for (var round = 0;; round++) {
+      final headers = await _identityHeaders(forceRefresh);
 
-    try {
-      final response = await _dio.post<Object?>(
-        path,
-        data: body,
-        cancelToken: cancelToken,
-        options: Options(
-          contentType: Headers.jsonContentType,
-          responseType: ResponseType.json,
-          // Status dipetakan sendiri lewat mapStatusToException.
-          validateStatus: (_) => true,
-        ),
-      );
+      final cancelToken = CancelToken();
+      var timedOut = false;
+      final timer = Timer(_requestTimeout, () {
+        timedOut = true;
+        cancelToken.cancel('timeout');
+      });
 
-      final status = response.statusCode ?? 0;
-      if (status >= 200 && status < 300) {
-        return parse(response.data);
+      try {
+        final response = await _dio.post<Object?>(
+          path,
+          data: body,
+          cancelToken: cancelToken,
+          options: Options(
+            headers: headers.isEmpty ? null : headers,
+            contentType: Headers.jsonContentType,
+            responseType: ResponseType.json,
+            // Status dipetakan sendiri lewat mapStatusToException.
+            validateStatus: (_) => true,
+          ),
+        );
+
+        final status = response.statusCode ?? 0;
+        if (status >= 200 && status < 300) {
+          return parse(response.data);
+        }
+
+        // Identitas ditolak padahal kita mengirimnya: segarkan token SEKALI lalu coba lagi.
+        // Tanpa identitas (belum siap), mengulang tidak ada gunanya.
+        if (round == 0 && (status == 401 || status == 403) && headers.isNotEmpty) {
+          forceRefresh = true;
+          continue;
+        }
+        throw mapStatusToException(status, response.data, isText: isText);
+      } on DioException catch (e) {
+        throw _mapDioException(e, timedOut: timedOut, isText: isText);
+      } finally {
+        timer.cancel();
       }
-      throw mapStatusToException(status, response.data, isText: isText);
-    } on DioException catch (e) {
-      throw _mapDioException(e, timedOut: timedOut, isText: isText);
-    } finally {
-      timer.cancel();
+    }
+  }
+
+  /// Header identitas untuk satu permintaan. Tidak pernah melempar; kosong jika tidak tersedia.
+  Future<Map<String, String>> _identityHeaders(bool forceRefresh) async {
+    final provider = _authHeaders;
+    if (provider == null) return const {};
+    try {
+      return await provider(forceRefresh: forceRefresh);
+    } catch (_) {
+      return const {};
     }
   }
 

@@ -82,4 +82,10 @@ enum ErrorKind {
   rateLimit,
   invalidResponse,
   serverError,
+
+  /// Server menolak identitas aplikasi (401/403), bahkan setelah token disegarkan.
+  unauthorized,
+
+  /// Kuota harian pengguna habis (429 dengan kode `daily_quota`). Mengulang tidak membantu.
+  quotaExceeded,
 }

@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -15,9 +17,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
@@ -39,6 +38,19 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
 flutter {
     source = "../.."
+}
+
+// Firebase (Fase 7). google-services.json milik pemilik proyek, tidak di-commit (.gitignore).
+// Tanpa berkas itu app tetap bisa dibangun; Firebase hanya tidak aktif dan app berjalan tanpa
+// identitas anonim (lihat AuthService di Dart).
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }

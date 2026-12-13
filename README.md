@@ -56,6 +56,11 @@ curl http://localhost:8080/api/health
 | `GOOGLE_CLOUD_LOCATION` | tidak | Region Vertex AI. Bawaan: `global`. |
 | `GEMINI_MODEL` | tidak | Nama model. Bawaan: `gemini-3.8-flash`. Periksa bahwa nama ini tersedia untuk akunmu. |
 | `PORT` | tidak | Port server. Bawaan: `8080`. |
+| `REQUIRE_AUTH` | tidak | `true` mewajibkan identitas Firebase pada endpoint AI (lihat [Autentikasi dan kuota](#autentikasi-dan-kuota)). Bawaan: mati. |
+| `FIREBASE_PROJECT_ID` | bila `REQUIRE_AUTH=true` | Project ID Firebase untuk memverifikasi token. |
+| `APPCHECK_ENFORCE` | tidak | `true` menolak permintaan tanpa token App Check yang valid. Bawaan: mati (hanya dicatat di log). |
+| `RATE_LIMIT_PER_MIN` | tidak | Batas permintaan per menit per pengguna (atau per IP jika tanpa identitas). Bawaan: `20`. |
+| `DAILY_QUOTA_PER_UID` | tidak | Batas permintaan per hari (UTC) per pengguna. Hanya berlaku dengan identitas. Bawaan: `150`. |
 
 Jika tidak ada kredensial sama sekali, `POST /api/classify` menjawab `500` dengan pesan yang menjelaskan variabel apa yang harus diisi.
 
@@ -81,7 +86,7 @@ Semua jalur `/api/*` selalu menjawab JSON, termasuk saat error. Error berbentuk 
 - Ukuran foto maksimal 10 MB.
 - `allowFollowUp` (opsional, hanya `true` yang dihitung): mengizinkan satu pertanyaan klarifikasi, lihat di bawah.
 - `clarification` (opsional): `{ "question": "...", "answer": "..." }`, menandai putaran kedua. Maksimal 100 karakter per bagian; bentuk salah menghasilkan `400`.
-- Batas 20 permintaan per menit per IP (disimpan di memori server).
+- Batas permintaan per menit (bawaan 20) dan, bila `REQUIRE_AUTH=true`, kuota harian per pengguna; lihat [Autentikasi dan kuota](#autentikasi-dan-kuota).
 
 Contoh (PowerShell, mengirim `foto.jpg`):
 
@@ -151,7 +156,7 @@ Kode status: `200` sukses, `400` foto/body tidak valid, `413` body terlalu besar
 - `text` harus string. Spasi dan baris baru beruntun dirapikan menjadi satu spasi, lalu panjangnya harus **2 sampai 200 karakter**; di luar itu `400`.
 - Respons dan kode statusnya sama dengan `/api/classify`, dengan satu perbedaan: `packaging.resin_code` selalu `null` karena tidak ada label yang bisa dibaca.
 - Teks pengguna diperlakukan sebagai **data, bukan instruksi**: dibungkus sebagai string JSON ter-escape dan prompt menyuruh model mengabaikan perintah di dalamnya. Teks yang bukan nama benda sampah atau terlalu ambigu (mis. "plastik" saja) menghasilkan `tidak_yakin`.
-- Berbagi pembatas laju yang sama (20 permintaan per menit per IP) dengan `/api/classify`.
+- Berbagi pembatas laju dan kuota yang sama dengan `/api/classify`.
 
 Contoh:
 
@@ -185,7 +190,47 @@ Aturan yang ditegakkan **server**, apa pun jawaban modelnya:
 - Respons dengan bentuk salah menghasilkan `502` biasa, bukan hasil kosong yang menyesatkan. Foto tanpa benda yang terlihat menghasilkan `200` dengan `items: []`.
 - `misplaced` (indeks 0 di `items`) **dihitung di server** dari kategori benda, bukan diambil dari model: benda salah tempat bila kategorinya berbeda dari `declaredBin`. `b3` tidak pernah cocok dengan kantong biasa, jadi selalu salah tempat. Tanpa `declaredBin`, atau dengan `lainnya`, `misplaced` kosong.
 - Jenis kantong **tidak dikirim ke model**, sehingga tidak bisa dipakai untuk menyusupkan instruksi dan ringkasan model tidak bisa bertentangan dengan penandaan.
-- Tidak ada pertanyaan lanjutan. Berbagi pembatas laju yang sama (20 permintaan per menit per IP). Kode status sama dengan `/api/classify`.
+- Tidak ada pertanyaan lanjutan. Berbagi pembatas laju dan kuota yang sama dengan `/api/classify`. Kode status sama dengan `/api/classify`.
+
+## Autentikasi dan kuota
+
+Setiap permintaan ke `/api/classify`, `/api/classify-text`, dan `/api/audit` memanggil Gemini yang berbiaya. Fase 7 menambah identitas anonim per pemasang app supaya pemakaian dibatasi **per pengguna**, bukan per IP, dan hanya app asli yang dilayani. `/api/health` dan `/api/prices` tetap publik.
+
+Urutan di server: **verifikasi identitas → batas laju → handler**.
+
+**Bawaan: mati.** Tanpa `REQUIRE_AUTH=true`, server berjalan persis seperti sebelum Fase 7 (batas 20 per menit per IP, header identitas diabaikan, `firebase-admin` tidak dimuat). Klien web lama tidak terpengaruh.
+
+Dengan `REQUIRE_AUTH=true`:
+
+| Kondisi | Hasil |
+|---|---|
+| Tanpa token, token kedaluwarsa, atau tidak valid | `401` `{ "error": "Tidak bisa memverifikasi aplikasi. Coba lagi nanti.", "code": "unauthorized" }` |
+| Verifikator Firebase tidak siap (mis. `FIREBASE_PROJECT_ID` kosong) | `500` `auth_not_configured`. Ditutup rapat, bukan dilewatkan |
+| Lebih dari `RATE_LIMIT_PER_MIN` per menit untuk satu `uid` | `429` `code: "rate_limit"` |
+| Lebih dari `DAILY_QUOTA_PER_UID` per hari UTC untuk satu `uid` | `429` `code: "daily_quota"` dengan pesan yang jelas |
+
+Klien mengirim `Authorization: Bearer <Firebase ID token>` dan `X-Firebase-AppCheck: <token App Check>`.
+
+- **App Check tidak ditegakkan secara bawaan.** Token yang hilang atau salah hanya dicatat di log (`[appcheck] ...`) dan permintaan tetap dilayani. Set `APPCHECK_ENFORCE=true` untuk menolaknya dengan `401`. **Jangan diaktifkan sebelum jalur distribusi app pasti**: Play Integrity bisa menolak APK yang dipasang di luar Play Store.
+- **Token tidak pernah masuk log.** Yang boleh dicatat hanya hash 8 karakter dari `uid`.
+- Permintaan yang ditolak batas laju tidak memakan kuota harian. Permintaan yang lolos laju tetapi gagal validasi (`400`) tetap dihitung, supaya tidak bisa dipakai membanjiri server.
+- **Penghitung ada di memori**: hilang saat server restart dan tidak dibagi antar instance. Cukup untuk skala ini; jika menjalankan lebih dari satu instance, batasnya berlaku per instance.
+- Karena identitasnya anonim, memasang ulang app membuat `uid` baru dan kuota baru. Ini pembatas biaya, bukan pagar keamanan.
+- **Web lama akan ditolak (`401`) jika `REQUIRE_AUTH=true`**, karena tidak mengirim token. Jika web ingin tetap hidup, jalankan sebagai deployment terpisah dengan `REQUIRE_AUTH=false`.
+
+### Menyiapkan Firebase (pemilik proyek)
+
+Ini dikerjakan manual di [Firebase Console](https://console.firebase.google.com); paket Spark (gratis) cukup.
+
+1. Buat project, lalu daftarkan app Android dengan package name `com.pilahin.pilahin`. Isi sidik jari SHA-1/SHA-256 keystore debug:
+   `keytool -list -v -keystore "$env:USERPROFILE\.android\debug.keystore" -alias androiddebugkey -storepass android -keypass android`.
+2. Unduh `google-services.json` ke `mobile/android/app/`. Berkas ini **diabaikan git**; jangan di-commit. Tanpa berkas itu app tetap bisa dibangun dan berjalan, hanya tanpa identitas.
+3. **Authentication → Sign-in method → Anonymous → Enable.**
+4. **App Check**: untuk pengembangan pakai *debug provider*. Saat app debug dijalankan pertama kali, token debug dicetak di log (`adb logcat | findstr DebugAppCheckProvider`); daftarkan di App Check → Apps → ⋮ → *Manage debug tokens*. Token itu jangan di-commit atau dibagikan. Rilis memakai Play Integrity (perlu app terhubung ke Google Play).
+5. Jangan menekan *Enforce* di konsol sampai jalur distribusi pasti.
+6. Server: set `REQUIRE_AUTH=true` dan `FIREBASE_PROJECT_ID=<project id>`. Di Cloud Run, kredensial memakai Application Default Credentials. Untuk lokal, jika verifikasi hanya dengan Project ID tidak cukup di lingkunganmu, pakai akun layanan (Project settings → Service accounts → Generate new private key), simpan **di luar repo**, dan arahkan `GOOGLE_APPLICATION_CREDENTIALS` ke berkasnya. Berkas `*-firebase-adminsdk-*.json` dan `service-account*.json` sudah diabaikan git.
+
+Di app, identitas disiapkan di latar belakang saat dibuka dan **tidak pernah memblokir app**: tanpa jaringan atau tanpa konfigurasi Firebase, riwayat dan layar lain tetap bisa dipakai. Jika server menjawab `401/403`, app menyegarkan token **sekali** lalu mencoba ulang; bila masih ditolak, tampil "Tidak bisa memverifikasi aplikasi. Coba lagi nanti.". Kuota harian habis tampil sebagai pesan tersendiri tanpa tombol coba lagi.
 
 ## Data harga (perkiraan nilai rupiah)
 

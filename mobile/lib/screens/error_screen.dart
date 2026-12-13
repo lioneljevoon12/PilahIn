@@ -138,7 +138,8 @@ class ErrorScreen extends StatelessWidget {
             const SizedBox(height: 20),
             PrimaryButton(
               icon: Icons.refresh_rounded,
-              label: 'Coba Lagi',
+              // Kuota harian habis: mengulang tidak membantu, jadi labelnya jujur.
+              label: error.kind == ErrorKind.quotaExceeded ? 'Kembali ke Beranda' : 'Coba Lagi',
               onPressed: error.canRetry ? onRetry : onGoHome,
             ),
             if (error.canRetry) ...[

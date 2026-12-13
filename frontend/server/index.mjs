@@ -9,6 +9,7 @@ import {
   validateAuditRequest,
 } from './lib/audit.mjs';
 import { createGenAIClient } from './lib/genai-client.mjs';
+import { createGuard, defaultGetVerifiers } from './lib/guard.mjs';
 import { DEFAULT_CITY, SUPPORTED_CITIES, getPricesForCity, normalizeCityId } from './lib/prices.mjs';
 import {
   TEXT_SYSTEM_INSTRUCTION,
@@ -44,50 +45,22 @@ if (fs.existsSync(ENV_FILE) && typeof process.loadEnvFile === 'function') {
 const PORT = Number(process.env.PORT) || 8080;
 const REQUEST_TIMEOUT_MS = 20000;
 const MAX_RETRIES = 1;
-const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_MAX_REQUESTS = 20;
+// Penjaga endpoint AI: verifikasi Firebase (bila REQUIRE_AUTH=true), batas laju per uid/IP, dan
+// kuota harian per uid. Lihat lib/guard.mjs. Verifikator bisa diganti di tes.
+let verifiersOverride = null;
+const guard = createGuard({
+  getVerifiers: async (config) => verifiersOverride || defaultGetVerifiers(config),
+});
 
-// In-memory per-IP rate limiter
-const rateLimitStore = new Map();
-
-function checkRateLimit(req, res, next) {
-  const forwarded = req.headers['x-forwarded-for'];
-  const ip =
-    typeof forwarded === 'string' && forwarded.length > 0
-      ? forwarded.split(',')[0].trim()
-      : req.ip || 'unknown';
-
-  const now = Date.now();
-  const entry = rateLimitStore.get(ip);
-
-  if (!entry || now > entry.resetAt) {
-    rateLimitStore.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-    return next();
-  }
-
-  if (entry.count >= RATE_LIMIT_MAX_REQUESTS) {
-    return res.status(429).json({
-      error: 'Terlalu banyak permintaan. Tunggu satu menit lalu coba lagi.',
-    });
-  }
-
-  entry.count += 1;
-  return next();
-}
-
-/** Hanya untuk tes: mengosongkan penghitung pembatas laju. */
+/** Hanya untuk tes: mengosongkan penghitung laju dan kuota. */
 export function resetRateLimitForTests() {
-  rateLimitStore.clear();
+  guard.reset();
 }
 
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, entry] of rateLimitStore.entries()) {
-    if (now > entry.resetAt) {
-      rateLimitStore.delete(ip);
-    }
-  }
-}, RATE_LIMIT_WINDOW_MS).unref();
+/** Hanya untuk tes: mengganti verifikator Firebase. Tanpa argumen mengembalikan yang asli. */
+export function setAuthVerifiersForTests(verifiers) {
+  verifiersOverride = verifiers || null;
+}
 
 async function withTimeout(promise, ms) {
   let timer;
@@ -218,7 +191,7 @@ app.get('/api/health', (_req, res) => {
 // Opsional: `allowFollowUp: true` mengizinkan satu pertanyaan klarifikasi (klien baru saja;
 // klien lama tidak mengirimnya sehingga tidak pernah melihat field follow_up), dan
 // `clarification: { question, answer }` menandai putaran kedua yang wajib berakhir final.
-app.post('/api/classify', checkRateLimit, async (req, res) => {
+app.post('/api/classify', guard.verifyAuth, guard.rateLimit, async (req, res) => {
   const validation = validateClassifyRequest(req.body);
   if (!validation.ok) {
     return res.status(400).json({ error: validation.error, detail: validation.detail });
@@ -254,7 +227,7 @@ app.post('/api/classify', checkRateLimit, async (req, res) => {
 });
 
 // Klasifikasi dari teks (tanpa foto). Memakai pembatas laju yang sama dengan jalur foto.
-app.post('/api/classify-text', checkRateLimit, async (req, res) => {
+app.post('/api/classify-text', guard.verifyAuth, guard.rateLimit, async (req, res) => {
   const validation = validateClassifyTextRequest(req.body);
   if (!validation.ok) {
     return res.status(400).json({ error: validation.error, detail: validation.detail });
@@ -273,7 +246,7 @@ app.post('/api/classify-text', checkRateLimit, async (req, res) => {
 // penanda benda yang tidak cocok dengan jenis kantong yang dinyatakan pengguna.
 // Penanda `misplaced` dihitung di server dari kategori benda, bukan diambil dari model, dan
 // jenis kantong tidak dikirim ke model. Tanpa pertanyaan lanjutan. Pembatas laju sama.
-app.post('/api/audit', checkRateLimit, async (req, res) => {
+app.post('/api/audit', guard.verifyAuth, guard.rateLimit, async (req, res) => {
   const validation = validateAuditRequest(req.body);
   if (!validation.ok) {
     return res.status(400).json({ error: validation.error, detail: validation.detail });
