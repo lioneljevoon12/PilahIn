@@ -74,9 +74,78 @@ class HomeScreen extends ConsumerWidget {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        _AuditEntry(onTap: controller.openAuditSetup),
         const SizedBox(height: 20),
         const _GuideSection(),
       ],
+    );
+  }
+}
+
+/// Pilihan sekunder: audit isi satu kantong/tong yang berisi banyak benda.
+class _AuditEntry extends StatelessWidget {
+  const _AuditEntry({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Audit isi tong sampah. Foto satu kantong berisi banyak benda.',
+      excludeSemantics: true,
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: AppColors.border),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: AppColors.mint,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Icon(Icons.fact_check_rounded, size: 20, color: AppColors.brandDark),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Audit isi tong sampah',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.text,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Foto satu kantong berisi banyak benda, lihat mana yang salah tempat.',
+                        style: TextStyle(fontSize: 12, color: AppColors.textBody, height: 1.4),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -176,12 +245,15 @@ class _GuideSection extends StatelessWidget {
                 ),
               ),
               SizedBox(width: 8),
-              Text(
-                '4 Kategori Utama',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.brandDark,
+              Flexible(
+                child: Text(
+                  '4 Kategori Utama',
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.brandDark,
+                  ),
                 ),
               ),
             ],

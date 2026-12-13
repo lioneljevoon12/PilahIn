@@ -66,6 +66,7 @@ Jika tidak ada kredensial sama sekali, `POST /api/classify` menjawab `500` denga
 | GET | `/api/health` | Cek hidup: `{"status":"ok"}` |
 | POST | `/api/classify` | Klasifikasi satu foto sampah |
 | POST | `/api/classify-text` | Klasifikasi satu benda dari deskripsi teks (tanpa foto) |
+| POST | `/api/audit` | Audit isi satu kantong/tong dari satu foto: daftar benda (maks 8) dengan kategorinya |
 | GET | `/api/prices?city=surabaya` | Perkiraan harga beli bahan daur ulang (Rp per kg) untuk satu kota |
 
 Semua jalur `/api/*` selalu menjawab JSON, termasuk saat error. Error berbentuk `{ "error": "...", "detail": "..." }`.
@@ -157,6 +158,34 @@ Contoh:
 ```powershell
 Invoke-RestMethod -Uri http://localhost:8080/api/classify-text -Method Post -ContentType "application/json" -Body '{"text":"kardus pizza bekas"}'
 ```
+
+## Audit isi tong sampah
+
+`POST /api/audit` mendaftar benda yang **terlihat jelas** pada satu foto kantong atau tong, lalu menandai mana yang tidak cocok dengan jenis kantongnya. Body JSON:
+
+```json
+{ "imageBase64": "...", "mimeType": "image/jpeg", "declaredBin": "organik" }
+```
+
+- Foto divalidasi sama seperti `/api/classify`. `declaredBin` opsional; bila ada harus salah satu dari `organik`, `anorganik`, `residu`, `lainnya`, selain itu `400` (tidak diabaikan diam-diam). `lainnya` berarti campuran/tidak tahu.
+- Respons:
+
+  ```json
+  {
+    "declared_bin": "organik",
+    "items": [{ "item_name": "Kulit pisang", "category": "organik", "material": "none", "note": "" }],
+    "misplaced": [1, 2],
+    "summary": "Sisa makanan, botol, dan baterai."
+  }
+  ```
+
+Aturan yang ditegakkan **server**, apa pun jawaban modelnya:
+
+- Paling banyak **8** benda. Benda rusak atau berkategori `tidak_yakin` dibuang; bahan (`material`) hanya berlaku untuk `anorganik`.
+- Respons dengan bentuk salah menghasilkan `502` biasa, bukan hasil kosong yang menyesatkan. Foto tanpa benda yang terlihat menghasilkan `200` dengan `items: []`.
+- `misplaced` (indeks 0 di `items`) **dihitung di server** dari kategori benda, bukan diambil dari model: benda salah tempat bila kategorinya berbeda dari `declaredBin`. `b3` tidak pernah cocok dengan kantong biasa, jadi selalu salah tempat. Tanpa `declaredBin`, atau dengan `lainnya`, `misplaced` kosong.
+- Jenis kantong **tidak dikirim ke model**, sehingga tidak bisa dipakai untuk menyusupkan instruksi dan ringkasan model tidak bisa bertentangan dengan penandaan.
+- Tidak ada pertanyaan lanjutan. Berbagi pembatas laju yang sama (20 permintaan per menit per IP). Kode status sama dengan `/api/classify`.
 
 ## Data harga (perkiraan nilai rupiah)
 
@@ -259,6 +288,7 @@ Fitur di dalam app:
 
 - **Foto atau teks.** Ambil foto, pilih dari galeri, atau ketik nama benda di beranda.
 - **Pertanyaan lanjutan.** Jika AI ragu pada foto, app menampilkan satu pertanyaan dengan tombol pilihan besar. Menjawab memberi hasil final yang lebih tepat; **Lewati** menampilkan hasil sementara apa adanya, jadi tidak ada jalan buntu. Hasil baru dicatat ke riwayat setelah final.
+- **Audit isi tong sampah.** Dari beranda, pilih jenis kantong (opsional) lalu foto isinya. Hasilnya daftar benda dengan lencana kategori; benda yang salah tempat diberi penanda dan teks "Pindahkan ke …", dan mengetuk satu benda membuka lembar detail tanpa panggilan API baru. Bila ada limbah **B3**, peringatan keselamatan selalu tampil, apa pun jenis kantong yang dipilih. Tiap benda dicatat ke riwayat sebagai entri terpisah dengan sumber `audit`.
 - **Riwayat** (tab Riwayat): daftar benda yang pernah dipilah, hitungan hari ini, total, rincian per kategori, dan **streak harian**. Hari dihitung menurut kalender **WIB (UTC+7)**, bukan zona waktu HP. Hasil `tidak_yakin` tidak dicatat.
 - **Penyimpanan lokal.** Riwayat (maksimal 200 entri, yang terlama dibuang) disimpan di perangkat lewat `shared_preferences` pada kunci `pilahin.history.v1`. Yang tersimpan hanya teks (nama benda, kategori, bahan, sumber, waktu), **tidak pernah foto**. Tombol "Hapus riwayat" menghapusnya.
 

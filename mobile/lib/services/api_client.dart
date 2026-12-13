@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import '../core/config.dart';
 import '../core/errors.dart';
+import '../models/audit_result.dart';
 import '../models/classification_result.dart';
 import '../models/enums.dart';
 import '../models/follow_up.dart';
@@ -68,7 +69,8 @@ ClassifyException mapStatusToException(int status, Object? body, {bool isText = 
   }
 }
 
-/// Klien untuk `POST /api/classify` (foto) dan `POST /api/classify-text` (teks).
+/// Klien untuk `POST /api/classify` (foto), `POST /api/classify-text` (teks), dan
+/// `POST /api/audit` (isi tong sampah).
 class ApiClient {
   ApiClient({
     required Dio dio,
@@ -104,6 +106,24 @@ class ApiClient {
         if (clarification != null) 'clarification': clarification.toJson(),
       },
       isText: false,
+      parse: ClassificationResult.fromJson,
+    );
+  }
+
+  /// Mengaudit isi satu kantong/tong dari foto: daftar benda (maks 8) dengan kategorinya.
+  ///
+  /// [declaredBin] opsional. Bila ada, benda yang tidak cocok ditandai salah tempat.
+  /// Tidak ada pertanyaan lanjutan pada mode ini.
+  Future<AuditResult> audit(PreparedImage image, {DeclaredBin? declaredBin}) {
+    return _withRetry<AuditResult>(
+      path: '/api/audit',
+      body: {
+        'imageBase64': image.base64,
+        'mimeType': image.mimeType,
+        if (declaredBin != null) 'declaredBin': declaredBin.value,
+      },
+      isText: false,
+      parse: (data) => AuditResult.fromJson(data, declaredBin: declaredBin),
     );
   }
 
@@ -113,18 +133,20 @@ class ApiClient {
       path: '/api/classify-text',
       body: {'text': text},
       isText: true,
+      parse: ClassificationResult.fromJson,
     );
   }
 
-  Future<ClassificationResult> _withRetry({
+  Future<T> _withRetry<T>({
     required String path,
     required Map<String, Object?> body,
     required bool isText,
+    required T Function(Object? data) parse,
   }) async {
     ClassifyException? lastError;
     for (var attempt = 0; attempt <= _maxRetries; attempt++) {
       try {
-        return await _attempt(path, body, isText: isText);
+        return await _attempt<T>(path, body, isText: isText, parse: parse);
       } on ClassifyException catch (e) {
         lastError = e;
         if (!e.isTransient) rethrow;
@@ -136,10 +158,11 @@ class ApiClient {
     throw lastError!;
   }
 
-  Future<ClassificationResult> _attempt(
+  Future<T> _attempt<T>(
     String path,
     Map<String, Object?> body, {
     required bool isText,
+    required T Function(Object? data) parse,
   }) async {
     if (!await _isOnline()) {
       throw const ClassifyException(
@@ -171,7 +194,7 @@ class ApiClient {
 
       final status = response.statusCode ?? 0;
       if (status >= 200 && status < 300) {
-        return ClassificationResult.fromJson(response.data);
+        return parse(response.data);
       }
       throw mapStatusToException(status, response.data, isText: isText);
     } on DioException catch (e) {

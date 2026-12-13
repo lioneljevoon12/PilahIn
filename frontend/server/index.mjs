@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
+import {
+  AUDIT_RESPONSE_SCHEMA,
+  AUDIT_SYSTEM_INSTRUCTION,
+  normalizeAudit,
+  validateAuditRequest,
+} from './lib/audit.mjs';
 import { createGenAIClient } from './lib/genai-client.mjs';
 import { DEFAULT_CITY, SUPPORTED_CITIES, getPricesForCity, normalizeCityId } from './lib/prices.mjs';
 import {
@@ -106,7 +112,10 @@ export function setGenAIClientFactoryForTests(factory) {
   clientFactory = factory || createGenAIClient;
 }
 
-async function callGeminiOnce(ai, { parts, systemInstruction, responseSchema }) {
+async function callGeminiOnce(
+  ai,
+  { parts, systemInstruction, responseSchema, normalize = normalizeAndValidateResult }
+) {
   const response = await withTimeout(
     ai.models.generateContent({
       model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
@@ -127,7 +136,7 @@ async function callGeminiOnce(ai, { parts, systemInstruction, responseSchema }) 
   }
 
   const parsed = JSON.parse(stripJsonFences(rawText));
-  return normalizeAndValidateResult(parsed);
+  return normalize(parsed);
 }
 
 /**
@@ -138,10 +147,13 @@ async function callGeminiOnce(ai, { parts, systemInstruction, responseSchema }) 
  * @param options.parts  bagian isi pesan untuk Gemini
  * @param options.systemInstruction  instruksi sistem
  * @param options.postProcess        (opsional) penyesuaian hasil sebelum dikirim
+ * @param options.normalize          (opsional) validator hasil model; bawaan: klasifikasi satu benda
+ * @param options.finalize           (opsional) langkah terakhir sebelum dikirim; bawaan: kebijakan
+ *                                   follow_up. Audit memakai identitas karena tidak punya follow_up.
  */
 async function respondWithClassification(
   res,
-  { parts, systemInstruction, responseSchema, postProcess, followUp = {} }
+  { parts, systemInstruction, responseSchema, postProcess, followUp = {}, normalize, finalize }
 ) {
   let ai;
   try {
@@ -157,10 +169,11 @@ async function respondWithClassification(
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     try {
-      const result = await callGeminiOnce(ai, { parts, systemInstruction, responseSchema });
+      const result = await callGeminiOnce(ai, { parts, systemInstruction, responseSchema, normalize });
       const processed = postProcess ? postProcess(result) : result;
       // Kebijakan follow_up selalu terakhir, apa pun jalurnya: tanpa permintaan, field dihapus.
-      return res.status(200).json(applyFollowUpPolicy(processed, followUp));
+      const finished = finalize ? finalize(processed) : applyFollowUpPolicy(processed, followUp);
+      return res.status(200).json(finished);
     } catch (err) {
       lastError = err;
       console.error(
@@ -253,6 +266,31 @@ app.post('/api/classify-text', checkRateLimit, async (req, res) => {
     responseSchema: buildResponseSchema(),
     // Tanpa foto, kode resin tidak mungkin terbaca, jadi tidak boleh ada.
     postProcess: stripResinCode,
+  });
+});
+
+// Audit isi tong sampah: daftar benda yang terlihat jelas pada satu foto (maks 8), dengan
+// penanda benda yang tidak cocok dengan jenis kantong yang dinyatakan pengguna.
+// Penanda `misplaced` dihitung di server dari kategori benda, bukan diambil dari model, dan
+// jenis kantong tidak dikirim ke model. Tanpa pertanyaan lanjutan. Pembatas laju sama.
+app.post('/api/audit', checkRateLimit, async (req, res) => {
+  const validation = validateAuditRequest(req.body);
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error, detail: validation.detail });
+  }
+
+  const { declaredBin } = validation;
+  return respondWithClassification(res, {
+    parts: [
+      { inlineData: { mimeType: validation.mimeType, data: req.body.imageBase64 } },
+      {
+        text: 'Daftar benda sampah yang terlihat jelas pada foto ini dan kembalikan hasilnya dalam format JSON sesuai skema.',
+      },
+    ],
+    systemInstruction: AUDIT_SYSTEM_INSTRUCTION,
+    responseSchema: AUDIT_RESPONSE_SCHEMA,
+    normalize: (payload) => normalizeAudit(payload, declaredBin),
+    finalize: (result) => result,
   });
 });
 

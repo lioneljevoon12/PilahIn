@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../core/config.dart';
 import '../core/errors.dart';
+import '../models/audit_result.dart';
 import '../models/classification_result.dart';
 import '../models/enums.dart';
 import '../models/follow_up.dart';
@@ -23,6 +24,10 @@ import 'providers.dart';
 /// baru dicatat ke riwayat saat sudah final. Jalur teks tidak memakai klarifikasi.
 ///
 /// Setiap hasil final yang bukan `tidak_yakin` dicatat ke riwayat.
+///
+/// Mode audit (satu foto berisi banyak benda) punya alur sendiri: pilih jenis kantong →
+/// foto → hasil berupa daftar benda. Tanpa pertanyaan lanjutan; tiap benda dicatat ke riwayat
+/// sebagai entri terpisah dengan sumber `audit`.
 class AppController extends Notifier<AppState> {
   @override
   AppState build() => const AppState.initial();
@@ -84,12 +89,60 @@ class AppController extends Notifier<AppState> {
     await _run(text: text);
   }
 
+  /// Membuka layar persiapan audit isi tong sampah. Diabaikan saat sedang memuat.
+  void openAuditSetup() {
+    if (state.view == AppView.loading) return;
+    state = const AppState(view: AppView.auditSetup);
+  }
+
+  /// Membuka kamera atau galeri lalu mengaudit foto yang dipilih. [bin] opsional: tanpa itu
+  /// atau dengan [DeclaredBin.lainnya] tidak ada benda yang ditandai salah tempat.
+  Future<void> pickAuditImage(ImageSource source, {DeclaredBin? bin}) async {
+    if (state.view == AppView.loading) return;
+
+    PreparedImage? prepared;
+    try {
+      prepared = await ref.read(imageServiceProvider).pickAndPrepare(
+        source,
+        onPicked: () => state = AppState(view: AppView.loading, isAudit: true, auditBin: bin),
+      );
+    } on ClassifyException catch (e) {
+      _fail(e, isAudit: true, auditBin: bin);
+      return;
+    } catch (e) {
+      _fail(
+        ClassifyException(
+          ErrorKind.invalidFile,
+          'Gagal memproses foto',
+          'Foto tidak dapat diproses. Pastikan file berupa gambar JPG, PNG, atau WebP.',
+          detail: '$e',
+        ),
+        isAudit: true,
+        auditBin: bin,
+      );
+      return;
+    }
+
+    // Dibatalkan: onPicked belum dipanggil, jadi keadaan masih layar persiapan dan pilihan
+    // kantong tidak hilang.
+    if (prepared == null) return;
+
+    await _runAudit(image: prepared, bin: bin);
+  }
+
   /// Mengulang klasifikasi untuk input yang sama (foto atau teks), tanpa memasukkan ulang.
   /// Jika sebelumnya sudah menjawab pertanyaan, jawaban yang sama ikut dikirim ulang.
+  /// Pada alur audit, yang diulang adalah audit dengan jenis kantong yang sama.
   Future<void> retry() async {
     final image = state.image;
     final text = state.text;
-    if (image != null) {
+    if (state.isAudit) {
+      if (image != null) {
+        await _runAudit(image: image, bin: state.auditBin);
+      } else {
+        openAuditSetup();
+      }
+    } else if (image != null) {
       await _run(
         image: image,
         clarification: state.clarification,
@@ -195,6 +248,58 @@ class AppController extends Notifier<AppState> {
     }
   }
 
+  Future<void> _runAudit({required PreparedImage image, DeclaredBin? bin}) async {
+    state = AppState(view: AppView.loading, image: image, isAudit: true, auditBin: bin);
+
+    try {
+      final result = await ref.read(apiClientProvider).audit(image, declaredBin: bin);
+      state = AppState(
+        view: AppView.audit,
+        image: image,
+        audit: result,
+        auditBin: bin,
+        isAudit: true,
+      );
+      await _recordAudit(result);
+    } on ClassifyException catch (e) {
+      _fail(e, image: image, isAudit: true, auditBin: bin);
+    } catch (e) {
+      _fail(
+        ClassifyException(
+          ErrorKind.serverError,
+          'Gagal memeriksa isi kantong',
+          'Terjadi kendala saat memproses fotomu. Silakan coba lagi.',
+          detail: '$e',
+        ),
+        image: image,
+        isAudit: true,
+        auditBin: bin,
+      );
+    }
+  }
+
+  /// Mencatat tiap benda audit sebagai entri terpisah (sumber `audit`), dengan satu kali simpan.
+  /// Kegagalan mencatat tidak boleh memengaruhi hasil yang sudah tampil.
+  Future<void> _recordAudit(AuditResult result) async {
+    if (result.items.isEmpty) return;
+    try {
+      final now = ref.read(clockProvider)();
+      await ref.read(historyProvider.notifier).addAll([
+        for (final item in result.items)
+          HistoryEntry(
+            id: HistoryEntry.generateId(now),
+            timestamp: now.toUtc(),
+            itemName: item.itemName,
+            category: item.category,
+            material: item.material,
+            source: HistorySource.audit,
+          ),
+      ]);
+    } catch (e) {
+      debugPrint('[PilahIn] Gagal mencatat riwayat audit: $e');
+    }
+  }
+
   /// Mencatat hasil ke riwayat. Hasil `tidak_yakin` tidak dicatat. Kegagalan mencatat
   /// tidak boleh memengaruhi hasil yang sudah tampil.
   Future<void> _record(ClassificationResult result, HistorySource source) async {
@@ -222,6 +327,8 @@ class AppController extends Notifier<AppState> {
     String? text,
     Clarification? clarification,
     ClassificationResult? provisional,
+    bool isAudit = false,
+    DeclaredBin? auditBin,
   }) {
     state = AppState(
       view: AppView.error,
@@ -230,6 +337,8 @@ class AppController extends Notifier<AppState> {
       error: error,
       clarification: clarification,
       provisional: provisional,
+      isAudit: isAudit,
+      auditBin: auditBin,
     );
   }
 

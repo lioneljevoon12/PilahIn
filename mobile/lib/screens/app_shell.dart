@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/config.dart';
 import '../core/theme.dart';
 import '../models/material_price.dart';
 import '../services/link_opener.dart';
@@ -10,6 +11,8 @@ import '../state/price_providers.dart';
 import '../state/providers.dart';
 import '../state/tab_state.dart';
 import '../widgets/common.dart';
+import 'audit_screen.dart';
+import 'audit_setup_screen.dart';
 import 'clarify_screen.dart';
 import 'error_screen.dart';
 import 'history_screen.dart';
@@ -123,7 +126,21 @@ class AppShell extends ConsumerWidget {
       case AppView.home:
         return const HomeScreen();
       case AppView.loading:
-        return LoadingScreen(previewBytes: state.image?.previewBytes);
+        return LoadingScreen(
+          previewBytes: state.image?.previewBytes,
+          messages: state.isAudit ? AppConfig.auditLoadingMessages : AppConfig.loadingMessages,
+        );
+      case AppView.auditSetup:
+        return const AuditSetupScreen();
+      case AppView.audit:
+        final audit = state.audit;
+        if (audit == null) return const HomeScreen();
+        return AuditScreen(
+          result: audit,
+          previewBytes: state.image?.previewBytes,
+          onAuditAnother: controller.openAuditSetup,
+          onGoHome: controller.reset,
+        );
       case AppView.clarify:
         final provisional = state.provisional;
         if (provisional == null || provisional.followUp == null) return const HomeScreen();
@@ -150,7 +167,8 @@ class AppShell extends ConsumerWidget {
         return ErrorScreen(
           error: error,
           onRetry: controller.retry,
-          onGoHome: controller.reset,
+          // Pada audit, "pilih foto lain" kembali ke persiapan audit (jenis kantong tetap bisa dipilih).
+          onGoHome: state.isAudit ? controller.openAuditSetup : controller.reset,
           secondaryLabel: state.isTextInput ? 'Ketik Benda Lain' : 'Pilih Foto Lain',
           // Jika jawaban gagal dikirim, hasil sementara tetap bisa dilihat.
           onShowProvisional: state.hasProvisional ? controller.showProvisional : null,

@@ -34,4 +34,9 @@ abstract final class AppConfig {
     'Mengenali benda...',
     'Menyiapkan cara membuang...',
   ];
+
+  static const List<String> auditLoadingMessages = [
+    'Memeriksa isi kantong...',
+    'Mengelompokkan benda...',
+  ];
 }

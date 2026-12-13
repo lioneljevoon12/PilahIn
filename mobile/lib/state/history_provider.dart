@@ -43,6 +43,20 @@ class HistoryNotifier extends AsyncNotifier<List<HistoryEntry>> {
     }
   }
 
+  /// Menambah beberapa entri sekaligus dengan satu kali simpan. Urutan [entries] dipertahankan:
+  /// yang pertama tampil paling atas. Dipakai audit, yang menghasilkan beberapa benda per foto.
+  Future<void> addAll(List<HistoryEntry> entries) async {
+    if (entries.isEmpty) return;
+    final current = await future;
+    final updated = [...entries, ...current].take(maxHistoryEntries).toList(growable: false);
+    state = AsyncData(updated);
+    try {
+      await ref.read(historyRepositoryProvider).save(updated);
+    } catch (e) {
+      debugPrint('[PilahIn] Gagal menyimpan riwayat: $e');
+    }
+  }
+
   /// Menghapus semua riwayat.
   Future<void> clear() async {
     state = const AsyncData([]);

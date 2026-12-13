@@ -8,9 +8,16 @@ import '../core/theme.dart';
 import '../widgets/common.dart';
 
 class LoadingScreen extends StatefulWidget {
-  const LoadingScreen({super.key, required this.previewBytes});
+  const LoadingScreen({
+    super.key,
+    required this.previewBytes,
+    this.messages = AppConfig.loadingMessages,
+  });
 
   final Uint8List? previewBytes;
+
+  /// Pesan status yang bergantian. Audit memakai [AppConfig.auditLoadingMessages].
+  final List<String> messages;
 
   @override
   State<LoadingScreen> createState() => _LoadingScreenState();
@@ -36,7 +43,7 @@ class _LoadingScreenState extends State<LoadingScreen>
     _messageTimer = Timer.periodic(const Duration(milliseconds: 2200), (_) {
       if (!mounted) return;
       setState(() {
-        _messageIndex = (_messageIndex + 1) % AppConfig.loadingMessages.length;
+        _messageIndex = (_messageIndex + 1) % widget.messages.length;
       });
     });
   }
@@ -50,7 +57,7 @@ class _LoadingScreenState extends State<LoadingScreen>
 
   @override
   Widget build(BuildContext context) {
-    final message = AppConfig.loadingMessages[_messageIndex];
+    final message = widget.messages[_messageIndex];
     final preview = widget.previewBytes;
 
     return Semantics(

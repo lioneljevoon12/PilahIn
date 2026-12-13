@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:pilahin/core/errors.dart';
+import 'package:pilahin/models/audit_result.dart';
 import 'package:pilahin/models/classification_result.dart';
 import 'package:pilahin/models/enums.dart';
 import 'package:pilahin/models/follow_up.dart';
@@ -46,6 +47,32 @@ ClassificationResult testResult(
       recycleTips: const [],
       impactFact: 'Fakta',
       material: material,
+    );
+
+/// Hasil audit untuk tes: kulit pisang (organik), botol PET (anorganik), baterai (B3).
+AuditResult testAudit({
+  DeclaredBin? bin,
+  List<AuditItem>? items,
+  String summary = 'Sisa makanan, botol, dan baterai.',
+}) =>
+    AuditResult(
+      declaredBin: bin,
+      summary: summary,
+      items: items ??
+          const [
+            AuditItem(itemName: 'Kulit pisang', category: WasteCategory.organik),
+            AuditItem(
+              itemName: 'Botol plastik',
+              category: WasteCategory.anorganik,
+              material: WasteMaterial.pet,
+              note: 'Masih ada tutupnya.',
+            ),
+            AuditItem(
+              itemName: 'Baterai bekas',
+              category: WasteCategory.b3,
+              note: 'Jangan dibuang ke tong biasa.',
+            ),
+          ],
     );
 
 /// Fixture harga untuk tes. Angkanya HANYA untuk tes, bukan data harga.
@@ -185,13 +212,19 @@ class FakeApiClient extends ApiClient {
   FakeApiClient({
     Future<ClassificationResult> Function()? onClassify,
     Future<ClassificationResult> Function(String text)? onClassifyText,
+    Future<AuditResult> Function(DeclaredBin? bin)? onAudit,
   })  : onClassify = onClassify ?? (() async => testResult(WasteCategory.organik)),
         onClassifyText = onClassifyText ?? ((_) async => testResult(WasteCategory.organik)),
+        onAudit = onAudit ?? ((bin) async => testAudit(bin: bin)),
         super(dio: Dio(), isOnline: () async => true);
 
   final Future<ClassificationResult> Function() onClassify;
   final Future<ClassificationResult> Function(String text) onClassifyText;
+  final Future<AuditResult> Function(DeclaredBin? bin) onAudit;
   int classifyCalls = 0;
+
+  /// Jenis kantong yang dikirim pada tiap panggilan audit.
+  final List<DeclaredBin?> auditBins = [];
   final List<String> textCalls = [];
 
   /// Klarifikasi yang dikirim pada tiap panggilan foto (null untuk putaran pertama).
@@ -202,6 +235,12 @@ class FakeApiClient extends ApiClient {
     classifyCalls++;
     clarifications.add(clarification);
     return onClassify();
+  }
+
+  @override
+  Future<AuditResult> audit(PreparedImage image, {DeclaredBin? declaredBin}) {
+    auditBins.add(declaredBin);
+    return onAudit(declaredBin);
   }
 
   @override
