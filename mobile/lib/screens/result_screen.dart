@@ -6,6 +6,8 @@ import '../core/category_meta.dart';
 import '../core/theme.dart';
 import '../models/classification_result.dart';
 import '../models/enums.dart';
+import '../models/packaging_info.dart';
+import '../models/upcycle_idea.dart';
 import '../widgets/common.dart';
 
 class ResultScreen extends StatelessWidget {
@@ -89,6 +91,12 @@ class ResultScreen extends StatelessWidget {
         ),
         const SizedBox(height: 16),
 
+        // Info kemasan (hanya jika ada isinya)
+        if (result.packaging != null) ...[
+          _PackagingCard(info: result.packaging!),
+          const SizedBox(height: 16),
+        ],
+
         // Cara membuang
         InfoCard(
           child: Column(
@@ -120,6 +128,12 @@ class ResultScreen extends StatelessWidget {
             ],
           ),
         ),
+
+        // Kreasi dari bekas (hanya jika ada ide; server hanya mengirimnya untuk anorganik)
+        if (result.upcycleIdeas.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _UpcycleCard(ideas: result.upcycleIdeas),
+        ],
 
         // Tips daur ulang (disembunyikan jika kosong)
         if (result.recycleTips.isNotEmpty) ...[
@@ -388,6 +402,197 @@ class _BulletRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _CardHeader extends StatelessWidget {
+  const _CardHeader({
+    required this.icon,
+    required this.title,
+    required this.iconBackground,
+    required this.iconColor,
+  });
+
+  final IconData icon;
+  final String title;
+  final Color iconBackground;
+  final Color iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: iconBackground,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(icon, size: 16, color: iconColor),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Kode daur ulang yang terbaca dari label, penanda kemasan multilayer, dan catatan model.
+class _PackagingCard extends StatelessWidget {
+  const _PackagingCard({required this.info});
+
+  final PackagingInfo info;
+
+  @override
+  Widget build(BuildContext context) {
+    final resinCode = info.resinCode;
+
+    return InfoCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _CardHeader(
+            icon: Icons.inventory_2_outlined,
+            title: 'Info Kemasan',
+            iconBackground: AppColors.infoBg,
+            iconColor: AppColors.infoIcon,
+          ),
+          if (resinCode != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.page,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.mint),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.recycling_rounded, size: 18, color: AppColors.brand),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'Kode daur ulang',
+                    style: TextStyle(fontSize: 12, color: AppColors.textBody),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      resinCode,
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.heading,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (info.isMultilayer) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.warnSoft,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.warnBorder),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.layers_outlined, size: 18, color: AppColors.warnText),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Kemasan multilayer: sulit didaur ulang',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.warnText,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (info.note.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              info.note,
+              style: const TextStyle(
+                fontSize: 14,
+                color: AppColors.textStrong,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Satu atau dua ide kreasi dari barang bekas, masing-masing dengan langkah bernomor.
+class _UpcycleCard extends StatelessWidget {
+  const _UpcycleCard({required this.ideas});
+
+  final List<UpcycleIdea> ideas;
+
+  @override
+  Widget build(BuildContext context) {
+    return InfoCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _CardHeader(
+            icon: Icons.palette_outlined,
+            title: 'Kreasi dari Bekas',
+            iconBackground: AppColors.craftBg,
+            iconColor: AppColors.craftIcon,
+          ),
+          for (var i = 0; i < ideas.length; i++) ...[
+            const SizedBox(height: 16),
+            if (i > 0) ...[
+              const Divider(height: 1, color: AppColors.border),
+              const SizedBox(height: 16),
+            ],
+            Text(
+              ideas[i].title,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text,
+                height: 1.3,
+              ),
+            ),
+            const SizedBox(height: 10),
+            for (var j = 0; j < ideas[i].steps.length; j++) ...[
+              if (j > 0) const SizedBox(height: 10),
+              _StepRow(
+                number: j + 1,
+                text: ideas[i].steps[j],
+                color: AppColors.craftIcon,
+              ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 }

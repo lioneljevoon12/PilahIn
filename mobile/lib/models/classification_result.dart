@@ -1,5 +1,7 @@
 import '../core/errors.dart';
 import 'enums.dart';
+import 'packaging_info.dart';
+import 'upcycle_idea.dart';
 
 /// Hasil klasifikasi satu benda. Bentuknya mengikuti respons `POST /api/classify`.
 class ClassificationResult {
@@ -10,6 +12,9 @@ class ClassificationResult {
     required this.disposalSteps,
     required this.recycleTips,
     required this.impactFact,
+    this.material = WasteMaterial.none,
+    this.packaging,
+    this.upcycleIdeas = const [],
   });
 
   static const int maxDisposalSteps = 4;
@@ -28,6 +33,15 @@ class ClassificationResult {
   final List<String> disposalSteps;
   final List<String> recycleTips;
   final String impactFact;
+
+  /// Jenis bahan. [WasteMaterial.none] jika bukan benda yang bisa didaur ulang.
+  final WasteMaterial material;
+
+  /// Info kemasan. `null` jika bukan kemasan atau tidak ada yang terbaca.
+  final PackagingInfo? packaging;
+
+  /// Ide kreasi dari bekas (0 sampai 2). Selalu kosong kecuali kategori anorganik.
+  final List<UpcycleIdea> upcycleIdeas;
 
   /// Mengurai JSON dari server dengan toleran.
   ///
@@ -59,6 +73,10 @@ class ClassificationResult {
     final impactRaw = data['impact_fact'];
     final impactFact = impactRaw is String ? impactRaw.trim() : '';
 
+    // Jaring pengaman di sisi klien (server sudah melakukan hal yang sama):
+    // kreasi dan bahan hanya berlaku untuk anorganik.
+    final isAnorganik = category == WasteCategory.anorganik;
+
     return ClassificationResult(
       itemName: itemName,
       category: category,
@@ -66,6 +84,11 @@ class ClassificationResult {
       disposalSteps: disposalSteps.isEmpty ? _defaultDisposalSteps : disposalSteps,
       recycleTips: recycleTips,
       impactFact: impactFact.isEmpty ? _defaultImpactFact : impactFact,
+      material: isAnorganik
+          ? WasteMaterial.parseOrDefault(data['material'])
+          : WasteMaterial.none,
+      packaging: PackagingInfo.tryParse(data['packaging']),
+      upcycleIdeas: isAnorganik ? UpcycleIdea.parseList(data['upcycle_ideas']) : const [],
     );
   }
 

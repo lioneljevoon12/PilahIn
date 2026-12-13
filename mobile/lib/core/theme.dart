@@ -27,6 +27,16 @@ abstract final class AppColors {
   static const Color tipBg = Color(0xFFFEF9C3);
   static const Color tipIcon = Color(0xFFCA8A04);
 
+  static const Color warnSoft = Color(0xFFFEF3C7);
+  static const Color warnBorder = Color(0xFFFDE68A);
+  static const Color warnText = Color(0xFF92400E);
+
+  static const Color infoBg = Color(0xFFE0F2FE);
+  static const Color infoIcon = Color(0xFF0369A1);
+
+  static const Color craftBg = Color(0xFFF3E8FF);
+  static const Color craftIcon = Color(0xFF7E22CE);
+
   static const Color b3Bg = Color(0xFFFFF7ED);
   static const Color b3Border = Color(0xFFF97316);
   static const Color b3Text = Color(0xFF9A3412);

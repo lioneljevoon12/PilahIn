@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
+import { RESPONSE_SCHEMA, SYSTEM_INSTRUCTION } from './lib/gemini-config.mjs';
 import {
   normalizeAndValidateResult,
   stripJsonFences,
@@ -25,57 +26,6 @@ const REQUEST_TIMEOUT_MS = 20000;
 const MAX_RETRIES = 1;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 20;
-
-const SYSTEM_INSTRUCTION =
-  "Kamu adalah asisten pemilah sampah untuk pengguna di Indonesia. Identifikasi benda utama pada foto dan klasifikasikan sesuai pemilahan sampah di Indonesia (organik, anorganik, B3, residu). Jawab hanya dalam JSON sesuai skema, Bahasa Indonesia, ringkas dan praktis. Untuk B3, selalu sertakan peringatan keselamatan dan anjuran membawa ke titik pengumpulan khusus. Jika gambar bukan sampah, buram, atau berisi banyak benda tak jelas, kembalikan category 'tidak_yakin' dan sarankan memotret ulang satu benda dari dekat. Jangan mengarang fakta; jika ragu, turunkan confidence.";
-
-const RESPONSE_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    item_name: {
-      type: Type.STRING,
-      description: 'Nama benda utama pada foto, mis. Botol plastik PET',
-    },
-    category: {
-      type: Type.STRING,
-      description: 'Kategori sampah di Indonesia: organik, anorganik, b3, residu, atau tidak_yakin',
-    },
-    confidence: {
-      type: Type.STRING,
-      description: 'Tingkat keyakinan: tinggi, sedang, atau rendah',
-    },
-    disposal_steps: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: 'Maksimal 4 langkah singkat cara membuang yang benar',
-    },
-    recycle_tips: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: 'Maksimal 3 tips daur ulang, boleh kosong untuk residu atau b3',
-    },
-    impact_fact: {
-      type: Type.STRING,
-      description: 'Satu fakta singkat dampak lingkungan',
-    },
-  },
-  required: [
-    'item_name',
-    'category',
-    'confidence',
-    'disposal_steps',
-    'recycle_tips',
-    'impact_fact',
-  ],
-  propertyOrdering: [
-    'item_name',
-    'category',
-    'confidence',
-    'disposal_steps',
-    'recycle_tips',
-    'impact_fact',
-  ],
-};
 
 // In-memory per-IP rate limiter
 const rateLimitStore = new Map();

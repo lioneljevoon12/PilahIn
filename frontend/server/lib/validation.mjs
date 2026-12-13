@@ -4,11 +4,35 @@ export const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/web
 export const VALID_CATEGORIES = new Set(['organik', 'anorganik', 'b3', 'residu', 'tidak_yakin']);
 export const VALID_CONFIDENCES = new Set(['tinggi', 'sedang', 'rendah']);
 
+/** Jenis bahan. 'none' dipakai untuk benda yang tidak bisa dijual/didaur ulang. */
+export const MATERIALS = [
+  'pet',
+  'hdpe',
+  'pp',
+  'ps',
+  'ldpe_film',
+  'kardus',
+  'kertas',
+  'kaleng_aluminium',
+  'logam_lain',
+  'kaca',
+  'lainnya',
+  'none',
+];
+const VALID_MATERIALS = new Set(MATERIALS);
+
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MIN_BASE64_LENGTH = 32;
 
 export const MAX_DISPOSAL_STEPS = 4;
 export const MAX_RECYCLE_TIPS = 3;
+
+export const MAX_UPCYCLE_IDEAS = 2;
+export const MAX_IDEA_TITLE_LENGTH = 60;
+export const MIN_IDEA_STEPS = 2;
+export const MAX_IDEA_STEPS = 4;
+export const MAX_PACKAGING_NOTE_LENGTH = 120;
+export const MAX_RESIN_CODE_LENGTH = 40;
 
 /**
  * Membuang pembungkus ```json ... ``` atau teks di luar objek JSON.
@@ -27,6 +51,10 @@ export function stripJsonFences(raw) {
   return trimmed;
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function cleanStringList(value, max) {
   if (!Array.isArray(value)) return [];
   return value
@@ -35,9 +63,72 @@ function cleanStringList(value, max) {
     .slice(0, max);
 }
 
+function truncate(text, max) {
+  const trimmed = text.trim();
+  return trimmed.length > max ? trimmed.slice(0, max).trim() : trimmed;
+}
+
+/**
+ * Jenis bahan hanya berlaku untuk kategori anorganik (benda yang bisa dijual/didaur ulang).
+ * Nilai tak dikenal menjadi 'none'.
+ */
+export function normalizeMaterial(raw, category) {
+  if (category !== 'anorganik') return 'none';
+  if (typeof raw !== 'string') return 'none';
+  const normalized = raw.trim().toLowerCase();
+  return VALID_MATERIALS.has(normalized) ? normalized : 'none';
+}
+
+const EMPTY_RESIN_CODE = /^(null|none|n\/a|-|tidak\s+(terlihat|ada|diketahui))$/i;
+
+/**
+ * Info kemasan. Mengembalikan null jika bukan objek atau tidak ada isi yang berarti.
+ */
+export function normalizePackaging(raw) {
+  if (!isPlainObject(raw)) return null;
+
+  let resinCode = null;
+  if (typeof raw.resin_code === 'string') {
+    const trimmed = raw.resin_code.trim();
+    if (trimmed.length > 0 && !EMPTY_RESIN_CODE.test(trimmed)) {
+      resinCode = truncate(trimmed, MAX_RESIN_CODE_LENGTH);
+    }
+  }
+
+  const isMultilayer = raw.is_multilayer === true;
+  const note = typeof raw.note === 'string' ? truncate(raw.note, MAX_PACKAGING_NOTE_LENGTH) : '';
+
+  if (resinCode === null && !isMultilayer && note.length === 0) return null;
+
+  return { resin_code: resinCode, is_multilayer: isMultilayer, note };
+}
+
+/**
+ * Ide kreasi dari bekas. Hanya untuk kategori anorganik; selain itu selalu kosong,
+ * apa pun yang dijawab model (jaring pengaman di luar prompt).
+ * Ide tanpa judul atau dengan kurang dari 2 langkah dibuang.
+ */
+export function normalizeUpcycleIdeas(raw, category) {
+  if (category !== 'anorganik') return [];
+  if (!Array.isArray(raw)) return [];
+
+  const ideas = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue;
+    const title = typeof item.title === 'string' ? truncate(item.title, MAX_IDEA_TITLE_LENGTH) : '';
+    const steps = cleanStringList(item.steps, MAX_IDEA_STEPS);
+    if (title.length === 0 || steps.length < MIN_IDEA_STEPS) continue;
+    ideas.push({ title, steps });
+    if (ideas.length >= MAX_UPCYCLE_IDEAS) break;
+  }
+  return ideas;
+}
+
 /**
  * Memvalidasi dan menormalkan hasil klasifikasi dari model.
  * Melempar Error jika item_name kosong atau kategori tidak dikenal.
+ * Field tambahan (material, packaging, upcycle_ideas) bersifat toleran: salah bentuk
+ * tidak menggagalkan hasil, melainkan diberi nilai bawaan.
  */
 export function normalizeAndValidateResult(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -68,6 +159,8 @@ export function normalizeAndValidateResult(payload) {
     item_name: itemName,
     category,
     confidence,
+    material: normalizeMaterial(payload.material, category),
+    packaging: normalizePackaging(payload.packaging),
     disposal_steps:
       disposalSteps.length > 0
         ? disposalSteps
@@ -75,6 +168,7 @@ export function normalizeAndValidateResult(payload) {
             'Pisahkan benda ini dari jenis sampah lain.',
             'Buang ke wadah sampah yang sesuai dengan kategorinya.',
           ],
+    upcycle_ideas: normalizeUpcycleIdeas(payload.upcycle_ideas, category),
     recycle_tips: recycleTips,
     impact_fact:
       impactFact ||

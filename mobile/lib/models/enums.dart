@@ -42,6 +42,38 @@ enum ConfidenceLevel {
   }
 }
 
+/// Jenis bahan benda. Nilai [value] sama persis dengan yang dikirim server.
+/// [none] berarti bukan benda yang bisa dijual/didaur ulang.
+enum WasteMaterial {
+  pet('pet'),
+  hdpe('hdpe'),
+  pp('pp'),
+  ps('ps'),
+  ldpeFilm('ldpe_film'),
+  kardus('kardus'),
+  kertas('kertas'),
+  kalengAluminium('kaleng_aluminium'),
+  logamLain('logam_lain'),
+  kaca('kaca'),
+  lainnya('lainnya'),
+  none('none');
+
+  const WasteMaterial(this.value);
+
+  final String value;
+
+  /// Nilai tak dikenal, hilang, atau bukan string menjadi [none].
+  static WasteMaterial parseOrDefault(Object? raw) {
+    if (raw is String) {
+      final normalized = raw.trim().toLowerCase();
+      for (final material in WasteMaterial.values) {
+        if (material.value == normalized) return material;
+      }
+    }
+    return WasteMaterial.none;
+  }
+}
+
 /// Jenis kegagalan, sesuai tabel pemetaan error di PRD (bagian 5).
 enum ErrorKind {
   invalidFile,

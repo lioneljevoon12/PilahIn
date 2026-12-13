@@ -91,13 +91,26 @@ Respons sukses:
   "item_name": "Botol plastik PET",
   "category": "anorganik",
   "confidence": "tinggi",
+  "material": "pet",
+  "packaging": { "resin_code": "1 (PET)", "is_multilayer": false, "note": "" },
   "disposal_steps": ["Kosongkan isi botol", "..."],
+  "upcycle_ideas": [
+    { "title": "Pot tanaman dari botol", "steps": ["Potong botol.", "Isi dengan tanah."] }
+  ],
   "recycle_tips": ["..."],
   "impact_fact": "..."
 }
 ```
 
 `category`: `organik | anorganik | b3 | residu | tidak_yakin`. `confidence`: `tinggi | sedang | rendah`.
+
+Field kemasan dan kreasi bersifat tambahan, sehingga klien lama yang mengabaikannya tetap berfungsi:
+
+| Field | Keterangan |
+|---|---|
+| `material` | `pet, hdpe, pp, ps, ldpe_film, kardus, kertas, kaleng_aluminium, logam_lain, kaca, lainnya, none`. Selalu `none` kecuali kategori `anorganik`. |
+| `packaging` | `null` jika bukan kemasan atau tidak ada yang terbaca. `resin_code` hanya diisi jika kodenya benar-benar terlihat di foto, selain itu `null`. `is_multilayer` untuk sachet, kemasan multilayer, atau berlapis aluminium foil (kategori `residu`). `note` maksimal 120 karakter. |
+| `upcycle_ideas` | 0 sampai 2 ide, masing-masing dengan `title` (maks 60 karakter) dan 2 sampai 4 `steps`. **Selalu kosong kecuali kategori `anorganik`**: server mengosongkannya sendiri walau modelnya mengirim, sebagai jaring pengaman (mis. agar baterai B3 tidak pernah mendapat ide kreasi). |
 
 Kode status: `200` sukses, `400` foto/body tidak valid, `413` body terlalu besar, `429` melewati batas permintaan, `500` kredensial Gemini belum siap, `502` model gagal, `504` model melewati batas waktu 20 detik.
 
