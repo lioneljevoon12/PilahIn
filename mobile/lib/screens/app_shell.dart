@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/theme.dart';
+import '../models/material_price.dart';
+import '../services/link_opener.dart';
 import '../state/app_controller.dart';
 import '../state/app_state.dart';
+import '../state/price_providers.dart';
 import '../state/providers.dart';
 import '../state/tab_state.dart';
 import '../widgets/common.dart';
@@ -22,6 +25,8 @@ class AppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appControllerProvider);
     final tab = ref.watch(tabProvider);
+    // Dibaca sejak awal agar harga sudah siap saat hasil pertama tampil. Gagal = tanpa harga.
+    final prices = ref.watch(pricesProvider).valueOrNull;
     final controller = ref.read(appControllerProvider.notifier);
     final isLoading = state.view == AppView.loading;
     final onBeranda = tab == AppTab.beranda;
@@ -97,7 +102,7 @@ class AppShell extends ConsumerWidget {
                       ),
                       child: KeyedSubtree(
                         key: ValueKey('${tab.name}-${state.view.name}'),
-                        child: _buildBody(tab, state, controller),
+                        child: _buildBody(tab, state, controller, prices),
                       ),
                     ),
                     const _Footer(),
@@ -111,7 +116,7 @@ class AppShell extends ConsumerWidget {
     );
   }
 
-  Widget _buildBody(AppTab tab, AppState state, AppController controller) {
+  Widget _buildBody(AppTab tab, AppState state, AppController controller, PriceTable? prices) {
     if (tab == AppTab.riwayat) return const HistoryScreen();
 
     switch (state.view) {
@@ -135,6 +140,9 @@ class AppShell extends ConsumerWidget {
           result: result,
           previewBytes: state.image?.previewBytes,
           onSortAnother: controller.reset,
+          price: prices?.priceFor(result.material),
+          cityName: prices?.cityName,
+          onOpenUrl: openExternalUrl,
         );
       case AppView.error:
         final error = state.error;

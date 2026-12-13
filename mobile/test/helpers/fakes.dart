@@ -7,12 +7,15 @@ import 'package:pilahin/core/errors.dart';
 import 'package:pilahin/models/classification_result.dart';
 import 'package:pilahin/models/enums.dart';
 import 'package:pilahin/models/follow_up.dart';
+import 'package:pilahin/models/material_price.dart';
 import 'package:pilahin/models/history_entry.dart';
 import 'package:pilahin/models/prepared_image.dart';
 import 'package:pilahin/services/api_client.dart';
 import 'package:pilahin/services/history_repository.dart';
 import 'package:pilahin/services/image_service.dart';
+import 'package:pilahin/services/price_service.dart';
 import 'package:pilahin/state/history_provider.dart';
+import 'package:pilahin/state/price_providers.dart';
 import 'package:pilahin/state/providers.dart';
 
 /// PNG 1x1 yang valid, supaya `Image.memory` tidak gagal mendekode di tes widget.
@@ -44,6 +47,53 @@ ClassificationResult testResult(
       impactFact: 'Fakta',
       material: material,
     );
+
+/// Fixture harga untuk tes. Angkanya HANYA untuk tes, bukan data harga.
+MaterialPrice testPrice(
+  WasteMaterial material, {
+  double min = 2000,
+  double max = 4000,
+  double? weight = 20,
+  DateTime? updatedAt,
+  List<PriceSource> sources = const [],
+  PriceOrigin origin = PriceOrigin.grounding,
+}) =>
+    MaterialPrice(
+      material: material,
+      minPerKg: min,
+      maxPerKg: max,
+      weightGPerItem: weight,
+      updatedAt: updatedAt,
+      sources: sources,
+      origin: origin,
+    );
+
+const List<CityOption> testCities = [CityOption(id: 'surabaya', name: 'Surabaya')];
+
+PriceTable testPriceTable({
+  String city = 'surabaya',
+  List<CityOption> cities = testCities,
+  Map<WasteMaterial, MaterialPrice> prices = const {},
+}) =>
+    PriceTable(city: city, cities: cities, prices: prices);
+
+/// Layanan harga palsu: mengembalikan [table] (atau melempar [error]) dan mencatat kota yang diminta.
+class FakePriceService extends PriceService {
+  FakePriceService({PriceTable? table, this.error, this.onFetch}) : table = table ?? testPriceTable(), super(Dio());
+
+  PriceTable table;
+  Object? error;
+  Future<PriceTable> Function(String city)? onFetch;
+  final List<String> requested = [];
+
+  @override
+  Future<PriceTable> fetch(String city) async {
+    requested.add(city);
+    if (onFetch != null) return onFetch!(city);
+    if (error != null) throw error!;
+    return table;
+  }
+}
 
 /// Hasil sementara yang memuat pertanyaan lanjutan.
 ClassificationResult testQuestionResult({
@@ -184,6 +234,7 @@ List<Override> makeOverrides({
   FakeApiClient? api,
   InMemoryHistoryRepository? history,
   DateTime? now,
+  FakePriceService? prices,
 }) {
   final fixedNow = now ?? DateTime.utc(2026, 12, 13, 3);
   return [
@@ -191,6 +242,7 @@ List<Override> makeOverrides({
     apiClientProvider.overrideWithValue(api ?? FakeApiClient()),
     historyRepositoryProvider.overrideWithValue(history ?? InMemoryHistoryRepository()),
     clockProvider.overrideWithValue(() => fixedNow),
+    priceServiceProvider.overrideWithValue(prices ?? FakePriceService()),
   ];
 }
 
@@ -200,8 +252,9 @@ ProviderContainer makeContainer({
   FakeApiClient? api,
   InMemoryHistoryRepository? history,
   DateTime? now,
+  FakePriceService? prices,
 }) {
   return ProviderContainer(
-    overrides: makeOverrides(images: images, api: api, history: history, now: now),
+    overrides: makeOverrides(images: images, api: api, history: history, now: now, prices: prices),
   );
 }

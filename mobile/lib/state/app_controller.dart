@@ -8,9 +8,11 @@ import '../models/classification_result.dart';
 import '../models/enums.dart';
 import '../models/follow_up.dart';
 import '../models/history_entry.dart';
+import '../models/material_price.dart';
 import '../models/prepared_image.dart';
 import 'app_state.dart';
 import 'history_provider.dart';
+import 'price_providers.dart';
 import 'providers.dart';
 
 /// Mengatur alur: input (foto atau teks) → klasifikasi → hasil atau error.
@@ -145,6 +147,12 @@ class AppController extends Notifier<AppState> {
     ClassificationResult? provisional,
   }) async {
     assert((image == null) != (text == null), 'Isi tepat satu dari image atau text.');
+
+    // Jika harga gagal dimuat sebelumnya (mis. sempat offline), coba lagi sekarang
+    // supaya kartu nilai tersedia saat hasil tampil.
+    if (ref.read(pricesProvider) is AsyncError<PriceTable>) {
+      ref.invalidate(pricesProvider);
+    }
     state = AppState(
       view: AppView.loading,
       image: image,

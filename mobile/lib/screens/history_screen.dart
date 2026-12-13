@@ -5,9 +5,12 @@ import '../core/category_meta.dart';
 import '../core/history_stats.dart';
 import '../core/jakarta_time.dart';
 import '../core/theme.dart';
+import '../core/value_estimate.dart';
+import '../models/material_price.dart';
 import '../models/enums.dart';
 import '../models/history_entry.dart';
 import '../state/history_provider.dart';
+import '../state/price_providers.dart';
 import '../state/tab_state.dart';
 import '../widgets/common.dart';
 
@@ -72,6 +75,10 @@ class _HistoryContent extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final table = ref.watch(pricesProvider).valueOrNull;
+    final savings = table == null ? Savings.empty : computeSavings(entries, table.prices);
+    final showSavings = table != null && table.hasPrices && savings.countedItems > 0;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -96,6 +103,10 @@ class _HistoryContent extends ConsumerWidget {
             ],
           ),
         ),
+        if (table != null && table.cities.length > 1) ...[
+          const SizedBox(height: 12),
+          _CityPicker(table: table),
+        ],
         const SizedBox(height: 16),
         IntrinsicHeight(
           child: Row(
@@ -155,6 +166,10 @@ class _HistoryContent extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 16),
+        if (showSavings) ...[
+          _SavingsCard(savings: savings, cityName: table.cityName),
+          const SizedBox(height: 16),
+        ],
         _CategoryBreakdown(stats: stats),
         const SizedBox(height: 20),
         Padding(
@@ -476,6 +491,127 @@ class _EmptyHistory extends ConsumerWidget {
             onPressed: () => ref.read(tabProvider.notifier).select(AppTab.beranda),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Perkiraan nilai seluruh riwayat. Selalu diberi penjelasan cara menghitungnya.
+class _SavingsCard extends StatelessWidget {
+  const _SavingsCard({required this.savings, required this.cityName});
+
+  final Savings savings;
+  final String cityName;
+
+  @override
+  Widget build(BuildContext context) {
+    final where = cityName.isEmpty ? '' : ' di $cityName';
+
+    return InfoCard(
+      borderColor: AppColors.mintBorder,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: AppColors.mintBorder,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.savings_outlined, size: 16, color: AppColors.brandDark),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Tabungan Sampah',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.text),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Semantics(
+            label: 'Perkiraan tabungan sampah ${formatRupiah(savings.totalRupiah)}',
+            excludeSemantics: true,
+            child: Text(
+              '≈ ${formatRupiah(savings.totalRupiah)}',
+              style: const TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w800,
+                color: AppColors.heading,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Perkiraan kasar dari ${savings.countedItems} benda yang punya data harga$where: '
+            'berat tipikal satu benda × harga tengah per kg. Nilainya ikut berubah mengikuti harga terbaru.',
+            style: const TextStyle(fontSize: 12, color: AppColors.textBody, height: 1.5),
+          ),
+          if (savings.skippedItems > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              '${savings.skippedItems} benda lain belum dihitung karena data harga atau beratnya belum lengkap.',
+              style: const TextStyle(fontSize: 12, color: AppColors.textMuted, height: 1.5),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Pemilih kota untuk harga. Hanya tampil jika server menyediakan lebih dari satu kota.
+class _CityPicker extends ConsumerWidget {
+  const _CityPicker({required this.table});
+
+  final PriceTable table;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: PopupMenuButton<String>(
+        tooltip: 'Pilih kota untuk harga',
+        onSelected: (id) => ref.read(cityProvider.notifier).select(id),
+        itemBuilder: (context) => [
+          for (final city in table.cities)
+            CheckedPopupMenuItem<String>(
+              value: city.id,
+              checked: city.id == table.city,
+              child: Text(city.name),
+            ),
+        ],
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.borderStrong),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.location_on_outlined, size: 16, color: AppColors.brandDark),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'Harga untuk ${table.cityName}',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textStrong,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.arrow_drop_down_rounded, color: AppColors.textMuted),
+            ],
+          ),
+        ),
       ),
     );
   }

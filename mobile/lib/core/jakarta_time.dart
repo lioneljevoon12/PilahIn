@@ -34,3 +34,9 @@ String formatJakartaDateTime(DateTime instant, {required DateTime now}) {
   if (diff == 1) return 'Kemarin, $time';
   return '${wall.day} ${_monthShort[wall.month - 1]} ${wall.year}, $time';
 }
+
+/// "10 Des 2026" menurut kalender WIB.
+String formatJakartaDate(DateTime instant) {
+  final wall = jakartaWallClock(instant);
+  return '${wall.day} ${_monthShort[wall.month - 1]} ${wall.year}';
+}

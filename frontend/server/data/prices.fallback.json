@@ -1,0 +1,83 @@
+{
+  "_petunjuk": "Berkas CADANGAN MANUAL. Isi min dan max (Rupiah per kg) dan, bila perlu, weight_g_per_item (gram per benda tipikal) HANYA dari sumber yang kamu verifikasi sendiri; boleh menyertakan sources [{title, url}]. Angka tidak boleh ditebak. Entri dengan min/max kosong diabaikan, sehingga app menyembunyikan kartu nilainya. Data dari skrip (npm run prices:refresh) di prices.json lebih diutamakan daripada berkas ini.",
+  "cities": {
+    "surabaya": {
+      "pet": {
+        "min": 3700,
+        "max": 5000,
+        "weight_g_per_item": null,
+        "sources": [
+          {
+            "title": "detikJatim 13 Sep 2023: Bank Sampah Induk Surabaya, botol PET \"sekitar Rp3.700/kg\"",
+            "url": "https://www.detik.com/jatim/berita/d-6929783/sampah-bisa-ditukar-jadi-uang-di-surabaya-gimana-caranya"
+          },
+          {
+            "title": "detikFinance 17 Nov 2025: Koperasi Pemulung Berdaya, Serpong (bukan Surabaya), botol bekas \"kisaran Rp5.000/kg\"",
+            "url": "https://finance.detik.com/berita-ekonomi-bisnis/d-8214744/cara-pemulung-di-tangsel-raup-rp-1-2-miliar-tiap-bulan"
+          }
+        ],
+        "updated_at": null
+      },
+      "hdpe": {
+        "min": null,
+        "max": null,
+        "weight_g_per_item": null,
+        "sources": []
+      },
+      "pp": {
+        "min": null,
+        "max": null,
+        "weight_g_per_item": null,
+        "sources": []
+      },
+      "ps": {
+        "min": null,
+        "max": null,
+        "weight_g_per_item": null,
+        "sources": []
+      },
+      "ldpe_film": {
+        "min": null,
+        "max": null,
+        "weight_g_per_item": null,
+        "sources": []
+      },
+      "kardus": {
+        "min": 1300,
+        "max": 1300,
+        "weight_g_per_item": null,
+        "sources": [
+          {
+            "title": "detikJatim 13 Sep 2023: Bank Sampah Induk Surabaya, kardus \"mulai dari Rp1.300/kg\"",
+            "url": "https://www.detik.com/jatim/berita/d-6929783/sampah-bisa-ditukar-jadi-uang-di-surabaya-gimana-caranya"
+          }
+        ],
+        "updated_at": "2023-09-13"
+      },
+      "kertas": {
+        "min": null,
+        "max": null,
+        "weight_g_per_item": null,
+        "sources": []
+      },
+      "kaleng_aluminium": {
+        "min": null,
+        "max": null,
+        "weight_g_per_item": null,
+        "sources": []
+      },
+      "logam_lain": {
+        "min": null,
+        "max": null,
+        "weight_g_per_item": null,
+        "sources": []
+      },
+      "kaca": {
+        "min": null,
+        "max": null,
+        "weight_g_per_item": null,
+        "sources": []
+      }
+    }
+  }
+}

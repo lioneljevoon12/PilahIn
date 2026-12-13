@@ -13,7 +13,9 @@ PilahIn/
 ├─ frontend/                 Web app React + TypeScript + Vite (dibekukan, hanya perbaikan bug)
 │  └─ server/                Backend yang dipakai: Express, endpoint /api/*
 │     ├─ index.mjs           Server (aplikasi Express, rate limit, panggilan Gemini)
-│     ├─ lib/validation.mjs  Validasi request dan hasil model (murni, mudah dites)
+│     ├─ lib/                Validasi, prompt/schema Gemini, harga, logika skrip pengisi harga
+│     ├─ data/               prices.fallback.json (manual) dan prices.json (dibuat skrip)
+│     ├─ scripts/            refresh-prices.mjs (npm run prices:refresh)
 │     └─ test/               Tes (node --test)
 ├─ backend/                  Proxy Vertex AI generik (/api-proxy, /ws-proxy), bukan tempat /api/classify
 └─ mobile/                   App Android (Flutter). Memanggil backend lewat /api/classify
@@ -64,6 +66,7 @@ Jika tidak ada kredensial sama sekali, `POST /api/classify` menjawab `500` denga
 | GET | `/api/health` | Cek hidup: `{"status":"ok"}` |
 | POST | `/api/classify` | Klasifikasi satu foto sampah |
 | POST | `/api/classify-text` | Klasifikasi satu benda dari deskripsi teks (tanpa foto) |
+| GET | `/api/prices?city=surabaya` | Perkiraan harga beli bahan daur ulang (Rp per kg) untuk satu kota |
 
 Semua jalur `/api/*` selalu menjawab JSON, termasuk saat error. Error berbentuk `{ "error": "...", "detail": "..." }`.
 
@@ -154,6 +157,61 @@ Contoh:
 ```powershell
 Invoke-RestMethod -Uri http://localhost:8080/api/classify-text -Method Post -ContentType "application/json" -Body '{"text":"kardus pizza bekas"}'
 ```
+
+## Data harga (perkiraan nilai rupiah)
+
+Setelah memindai botol PET, kardus, kaleng, dan sejenisnya, app bisa menampilkan perkiraan harga beli bank sampah/pengepul per kg, serta "tabungan sampah" di tab Riwayat.
+
+**Angka harga tidak pernah ditulis di kode.** Harga hanya boleh berasal dari dua tempat di `frontend/server/data/`:
+
+| Berkas | Isi | Prioritas |
+|---|---|---|
+| `prices.json` | Dibuat skrip `npm run prices:refresh` dari pencarian bersumber (Gemini + Google Search grounding) | Dipakai lebih dulu |
+| `prices.fallback.json` | Cadangan **manual**. Awalnya kosong (semua `min`/`max` = `null`). Isi hanya dari sumber yang kamu verifikasi sendiri | Dipakai jika `prices.json` tidak punya harga valid untuk bahan itu |
+
+**Selama kedua berkas belum punya harga valid, `GET /api/prices` mengembalikan `prices: {}` dan app tidak menampilkan kartu nilai sama sekali.** Itu perilaku yang disengaja: lebih baik tidak ada angka daripada angka karangan.
+
+Mengisi data lewat skrip (butuh kredensial Gemini yang sama dengan server):
+
+```powershell
+cd frontend
+npm run prices:refresh -- --dry-run          # lihat hasilnya tanpa menulis berkas
+npm run prices:refresh                       # tulis data/prices.json
+npm run prices:refresh -- --material pet     # satu bahan saja
+```
+
+Cara kerja skrip, per bahan dan kota:
+
+1. **Pencarian** dengan tool Google Search, minta rentang harga per kg dan berat tipikal satu benda, hanya angka yang ada di sumber.
+2. **Penyusunan JSON** dari teks itu pada panggilan kedua tanpa tool (tool pencarian dan schema belum tentu bisa digabung), dengan larangan menambah angka.
+3. **Sumber** diambil dari metadata grounding, **bukan** dari teks yang ditulis model.
+4. Hasil **ditolak** jika tanpa sumber, jika bukan angka, jika min lebih besar dari max, atau jika di luar batas kewajaran (`PRICE_BOUNDS_RP_PER_KG` dan `WEIGHT_BOUNDS_G` di `lib/prices.mjs`; ini penjaga dari data ngawur, bukan acuan harga). Nilai lama dipertahankan saat hasil baru ditolak.
+
+Mengisi manual: edit `prices.fallback.json`, isi `min` dan `max` (Rupiah per kg), opsional `weight_g_per_item` (gram untuk satu benda tipikal) dan `sources` (`[{ "title": "...", "url": "https://..." }]`). Entri dengan `min`/`max` kosong diabaikan.
+
+Bentuk respons `GET /api/prices` (`city` bawaan `surabaya`; kota tak dikenal menghasilkan `404`):
+
+```json
+{
+  "city": "surabaya",
+  "cities": [{ "id": "surabaya", "name": "Surabaya" }],
+  "prices": {
+    "pet": {
+      "min": 0, "max": 0, "unit": "kg", "weight_g_per_item": 0,
+      "updated_at": "ISO-8601", "origin": "grounding",
+      "sources": [{ "title": "...", "url": "https://..." }]
+    }
+  }
+}
+```
+
+`origin` adalah `grounding` (dari skrip) atau `manual` (dari cadangan); label itu ditentukan server dari asal berkasnya dan tidak bisa dipalsukan lewat isi berkas. Server juga memvalidasi ulang setiap entri saat dibaca, jadi entri rusak tidak pernah sampai ke app.
+
+Di app:
+
+- **Kartu "Perkiraan Nilai"** di layar hasil, hanya jika bahan benda itu punya harga. Selalu berlabel perkiraan, dengan tanggal pembaruan dan tautan sumber. Nilai satu benda ditampilkan apa adanya (biasanya kecil) bersama "sekitar N benda = 1 kg" agar harapannya realistis.
+- **Tabungan Sampah** di tab Riwayat: menjumlahkan berat tipikal × harga tengah per kg untuk benda yang punya data. Benda yang bahannya punya harga tetapi belum punya berat dilaporkan "belum dihitung", bukan dianggap nol. Benda organik/B3/residu tidak ikut karena memang tidak bernilai jual.
+- **Pilihan kota** muncul hanya jika server menyediakan lebih dari satu kota, dan disimpan di perangkat.
 
 ## Menjalankan web app
 

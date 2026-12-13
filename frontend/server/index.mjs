@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
-import { GoogleGenAI } from '@google/genai';
+import { createGenAIClient } from './lib/genai-client.mjs';
+import { DEFAULT_CITY, SUPPORTED_CITIES, getPricesForCity, normalizeCityId } from './lib/prices.mjs';
 import {
   TEXT_SYSTEM_INSTRUCTION,
   buildClarificationPrompt,
@@ -23,6 +24,9 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DIST_DIR = path.resolve(__dirname, '../dist');
+
+/** Folder data harga. Bisa diganti lewat env PRICES_DIR (dipakai di tes). */
+const pricesDir = () => process.env.PRICES_DIR || path.join(__dirname, 'data');
 const INDEX_HTML = path.join(DIST_DIR, 'index.html');
 
 // Muat frontend/.env jika ada (variabel yang sudah diset di environment tidak ditimpa).
@@ -92,32 +96,6 @@ async function withTimeout(promise, ms) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-/**
- * Membuat klien Gemini dari environment.
- * - GEMINI_API_KEY → Gemini API biasa.
- * - Jika tidak ada, GOOGLE_CLOUD_PROJECT (+ GOOGLE_CLOUD_LOCATION, default "global") → Vertex AI
- *   dengan Application Default Credentials.
- */
-function createGenAIClient() {
-  const geminiKey = process.env.GEMINI_API_KEY;
-  if (geminiKey) {
-    return new GoogleGenAI({ apiKey: geminiKey });
-  }
-
-  const project = process.env.GOOGLE_CLOUD_PROJECT;
-  if (!project) {
-    throw new Error(
-      'Kredensial Gemini belum diatur. Isi GEMINI_API_KEY, atau GOOGLE_CLOUD_PROJECT (dan GOOGLE_CLOUD_LOCATION) untuk Vertex AI.'
-    );
-  }
-
-  return new GoogleGenAI({
-    vertexai: true,
-    project,
-    location: process.env.GOOGLE_CLOUD_LOCATION || 'global',
-  });
 }
 
 // Pabrik klien Gemini. Bisa diganti di tes agar perilaku endpoint teruji tanpa memanggil model.
@@ -276,6 +254,26 @@ app.post('/api/classify-text', checkRateLimit, async (req, res) => {
     // Tanpa foto, kode resin tidak mungkin terbaca, jadi tidak boleh ada.
     postProcess: stripResinCode,
   });
+});
+
+// Harga sampah daur ulang per bahan untuk satu kota. Publik (hanya membaca berkas data).
+// Data berasal dari skrip pengisi (prices.json) atau cadangan manual (prices.fallback.json);
+// bahan tanpa harga valid tidak muncul di `prices`, sehingga klien menyembunyikan kartunya.
+app.get('/api/prices', async (req, res) => {
+  const requested = req.query.city;
+  const city = requested === undefined ? DEFAULT_CITY : normalizeCityId(String(requested));
+  if (!city) {
+    return res.status(404).json({ error: 'Kota tidak tersedia.', cities: SUPPORTED_CITIES });
+  }
+
+  try {
+    const body = await getPricesForCity(city, { dir: pricesDir() });
+    res.set('Cache-Control', 'public, max-age=300');
+    return res.status(200).json(body);
+  } catch (err) {
+    console.error('[PilahIn Server] Gagal membaca data harga:', err);
+    return res.status(500).json({ error: 'Data harga tidak dapat dibaca.' });
+  }
 });
 
 // Path /api/* yang tidak dikenal harus selalu JSON, bukan HTML dari fallback SPA.

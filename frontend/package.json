@@ -11,7 +11,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "server": "node server/index.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "prices:refresh": "node server/scripts/refresh-prices.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

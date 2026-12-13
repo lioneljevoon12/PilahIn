@@ -3,9 +3,12 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../core/category_meta.dart';
+import '../core/jakarta_time.dart';
+import '../core/value_estimate.dart';
 import '../core/theme.dart';
 import '../models/classification_result.dart';
 import '../models/enums.dart';
+import '../models/material_price.dart';
 import '../models/packaging_info.dart';
 import '../models/upcycle_idea.dart';
 import '../widgets/common.dart';
@@ -16,11 +19,23 @@ class ResultScreen extends StatelessWidget {
     required this.result,
     required this.previewBytes,
     required this.onSortAnother,
+    this.price,
+    this.cityName,
+    this.onOpenUrl,
   });
 
   final ClassificationResult result;
   final Uint8List? previewBytes;
   final VoidCallback onSortAnother;
+
+  /// Perkiraan harga bahan ini. `null` (belum ada data) menyembunyikan kartu nilai.
+  final MaterialPrice? price;
+
+  /// Nama kota untuk keterangan harga.
+  final String? cityName;
+
+  /// Dipanggil saat tautan sumber diketuk.
+  final ValueChanged<String>? onOpenUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -32,10 +47,7 @@ class ResultScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (isB3) ...[
-          const _B3Warning(),
-          const SizedBox(height: 16),
-        ],
+        if (isB3) ...[const _B3Warning(), const SizedBox(height: 16)],
 
         // Kartu hasil utama
         InfoCard(
@@ -104,14 +116,20 @@ class ResultScreen extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(Icons.check_circle_rounded, size: 20, color: meta.accent),
+                  Icon(
+                    Icons.check_circle_rounded,
+                    size: 20,
+                    color: meta.accent,
+                  ),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Cara Membuang',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.text,
+                  Expanded(
+                    child: Text(
+                      'Cara Membuang',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.text,
+                      ),
                     ),
                   ),
                 ],
@@ -128,6 +146,12 @@ class ResultScreen extends StatelessWidget {
             ],
           ),
         ),
+
+        // Perkiraan nilai (hanya jika bahan ini punya data harga)
+        if (price != null) ...[
+          const SizedBox(height: 16),
+          _PriceCard(price: price!, cityName: cityName, onOpenUrl: onOpenUrl),
+        ],
 
         // Kreasi dari bekas (hanya jika ada ide; server hanya mengirimnya untuk anorganik)
         if (result.upcycleIdeas.isNotEmpty) ...[
@@ -158,12 +182,14 @@ class ResultScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    const Text(
-                      'Tips Daur Ulang',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.text,
+                    Expanded(
+                      child: Text(
+                        'Tips Daur Ulang',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.text,
+                        ),
                       ),
                     ),
                   ],
@@ -195,15 +221,21 @@ class ResultScreen extends StatelessWidget {
                       color: AppColors.brand,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.public_rounded, size: 16, color: Colors.white),
+                    child: const Icon(
+                      Icons.public_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    ),
                   ),
                   const SizedBox(width: 8),
-                  const Text(
-                    'Tahukah Kamu?',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.heading,
+                  Expanded(
+                    child: Text(
+                      'Tahukah Kamu?',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.heading,
+                      ),
                     ),
                   ),
                 ],
@@ -257,7 +289,11 @@ class _B3Warning extends StatelessWidget {
               child: SizedBox(
                 width: 36,
                 height: 36,
-                child: Icon(Icons.warning_amber_rounded, size: 20, color: Colors.white),
+                child: Icon(
+                  Icons.warning_amber_rounded,
+                  size: 20,
+                  color: Colors.white,
+                ),
               ),
             ),
             SizedBox(width: 12),
@@ -276,7 +312,11 @@ class _B3Warning extends StatelessWidget {
                   SizedBox(height: 4),
                   Text(
                     'Jangan dibuang ke tempat sampah rumah tangga biasa! Simpan terpisah di wadah aman, jauhkan dari anak-anak, dan bawa ke titik pengumpulan limbah B3 atau dropbox e-waste terdekat.',
-                    style: TextStyle(fontSize: 12, color: AppColors.b3Text, height: 1.5),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.b3Text,
+                      height: 1.5,
+                    ),
                   ),
                 ],
               ),
@@ -310,12 +350,14 @@ class _ConfidencePill extends StatelessWidget {
             decoration: BoxDecoration(color: style.dot, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
-          Text(
-            style.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: style.foreground,
+          Flexible(
+            child: Text(
+              style.label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: style.foreground,
+              ),
             ),
           ),
         ],
@@ -325,7 +367,11 @@ class _ConfidencePill extends StatelessWidget {
 }
 
 class _StepRow extends StatelessWidget {
-  const _StepRow({required this.number, required this.text, required this.color});
+  const _StepRow({
+    required this.number,
+    required this.text,
+    required this.color,
+  });
 
   final int number;
   final String text;
@@ -482,7 +528,11 @@ class _PackagingCard extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.recycling_rounded, size: 18, color: AppColors.brand),
+                  const Icon(
+                    Icons.recycling_rounded,
+                    size: 18,
+                    color: AppColors.brand,
+                  ),
                   const SizedBox(width: 8),
                   const Text(
                     'Kode daur ulang',
@@ -515,7 +565,11 @@ class _PackagingCard extends StatelessWidget {
               ),
               child: const Row(
                 children: [
-                  Icon(Icons.layers_outlined, size: 18, color: AppColors.warnText),
+                  Icon(
+                    Icons.layers_outlined,
+                    size: 18,
+                    color: AppColors.warnText,
+                  ),
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -590,6 +644,167 @@ class _UpcycleCard extends StatelessWidget {
                 color: AppColors.craftIcon,
               ),
             ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Perkiraan harga beli bank sampah/pengepul untuk bahan benda ini.
+///
+/// Selalu diberi label "perkiraan", tanggal pembaruan, dan sumber, karena harga berbeda-beda
+/// antar tempat dan waktu. Nilai satu benda ditampilkan apa adanya (biasanya kecil) bersama
+/// ukuran "berapa benda per kg", supaya harapan pengguna tetap realistis.
+class _PriceCard extends StatelessWidget {
+  const _PriceCard({
+    required this.price,
+    required this.cityName,
+    required this.onOpenUrl,
+  });
+
+  final MaterialPrice price;
+  final String? cityName;
+  final ValueChanged<String>? onOpenUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final perItem = valuePerItem(price);
+    final itemsKg = itemsPerKg(price);
+    final updatedAt = price.updatedAt;
+    final where = (cityName == null || cityName!.isEmpty)
+        ? ''
+        : ' di $cityName';
+
+    return InfoCard(
+      borderColor: AppColors.mintBorder,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _CardHeader(
+            icon: Icons.payments_outlined,
+            title: 'Perkiraan Nilai',
+            iconBackground: AppColors.mintBorder,
+            iconColor: AppColors.brandDark,
+          ),
+          const SizedBox(height: 12),
+          Semantics(
+            label:
+                'Perkiraan harga ${formatRupiahRange(price.minPerKg, price.maxPerKg)} per kilogram',
+            excludeSemantics: true,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: Text(
+                    formatRupiahRange(price.minPerKg, price.maxPerKg),
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.heading,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Text(
+                  'per kg',
+                  style: TextStyle(fontSize: 14, color: AppColors.textBody),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Harga beli bank sampah atau pengepul$where',
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.textMuted,
+              height: 1.4,
+            ),
+          ),
+          if (itemsKg != null && perItem != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Sekitar $itemsKg benda seperti ini = 1 kg. Satu benda ini bernilai sekitar ${formatRupiah(perItem)}.',
+              style: const TextStyle(
+                fontSize: 14,
+                color: AppColors.textStrong,
+                height: 1.5,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.warnSoft,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.warnBorder),
+            ),
+            child: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 16,
+                  color: AppColors.warnText,
+                ),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Perkiraan kasar. Harga bisa berbeda di tempatmu.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.warnText,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            updatedAt != null
+                ? 'Diperbarui ${formatJakartaDate(updatedAt)}'
+                : (price.origin == PriceOrigin.manual
+                      ? 'Perkiraan manual'
+                      : 'Tanggal pembaruan tidak diketahui'),
+            style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+          ),
+          if (price.sources.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 4,
+              runSpacing: 0,
+              children: [
+                for (final source in price.sources.take(3))
+                  TextButton.icon(
+                    onPressed: onOpenUrl == null
+                        ? null
+                        : () => onOpenUrl!(source.url),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                    label: Text(
+                      source.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.infoIcon,
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ],
         ],
       ),
