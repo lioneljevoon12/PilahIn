@@ -1,53 +1,133 @@
-# Vertex AI Studio Frontend App with Node.js Backend
+# PilahIn
 
-This repository contains a frontend and a Node.js backend, designed to run together.
-The backend acts as a proxy, handling Google Cloud API calls.
+PilahIn membantu pengguna di Indonesia memilah sampah: foto sampahmu, lalu **Gemini** mengidentifikasi benda tersebut, menentukan kategorinya (organik, anorganik, B3, residu), dan memberi cara membuang yang benar beserta tips daur ulang. Seluruh antarmuka berbahasa Indonesia.
 
-This project is intended for demonstration and prototyping purposes only.
-It is not intended for use in a production environment.
+> Foto tidak disimpan. Server hanya meneruskan foto ke Gemini untuk dianalisis, lalu membuangnya.
 
-## Prerequisites
+Rencana pengembangan (app mobile Flutter, riwayat, nilai rupiah, dan seterusnya) ada di [PRD.md](PRD.md).
 
-To run this application locally, you need:
+## Struktur proyek
 
-*   **[Google Cloud SDK / gcloud CLI](https://cloud.google.com/sdk/docs/install)**: Follow the instructions to install the SDK.
+```
+PilahIn/
+├─ frontend/                 Web app React + TypeScript + Vite (dibekukan, hanya perbaikan bug)
+│  └─ server/                Backend yang dipakai: Express, endpoint /api/*
+│     ├─ index.mjs           Server (aplikasi Express, rate limit, panggilan Gemini)
+│     ├─ lib/validation.mjs  Validasi request dan hasil model (murni, mudah dites)
+│     └─ test/               Tes (node --test)
+├─ backend/                  Proxy Vertex AI generik (/api-proxy, /ws-proxy), bukan tempat /api/classify
+└─ mobile/                   Klien Flutter (belum dibuat; lihat PRD.md)
+```
 
-*   **gcloud Initialization**:
-    *   Initialize the gcloud CLI:
-        ```bash
-        gcloud init
-        ```
-    *   Authenticate for Application Default Credentials (needed to call Google Cloud APIs):
-        ```bash
-        gcloud auth application-default login
-        ```
+Dua "backend" ini sering membingungkan, jadi jelasnya:
 
-*   **Node.js and npm**: Ensure you have Node.js and its package manager, `npm`, installed on your machine.
+- **`frontend/server/index.mjs`** adalah backend PilahIn. Di sinilah `POST /api/classify` berada, dan server yang sama melayani hasil build web (`frontend/dist`). Ini yang di-deploy lewat `frontend/Dockerfile`.
+- **`backend/server.js`** adalah proxy Vertex AI bawaan template Vertex AI Studio (`/api-proxy`, `/ws-proxy`). Web app punya jalur cadangan yang memanggil Gemini langsung lewat proxy ini, tetapi itu hanya bekerja jika skrip `frontend/vertex-ai-proxy-interceptor.js` disuntikkan ke halaman, dan `frontend/index.html` di repo ini tidak memuatnya. Untuk pemakaian normal, abaikan folder `backend/`. Klien baru tidak memakainya.
 
-## Project Structure
+## Prasyarat
 
-The project is organized into two main directories:
+- Node.js **20.12 atau lebih baru** dan npm.
+- Salah satu kredensial Gemini (lihat di bawah).
 
-*   `frontend/`: Contains the Frontend application code.
-*   `backend/`: Contains the Node.js/Express server code to proxy Google Cloud API calls.
+## Menjalankan server
 
-## Backend Environment Variables
+```powershell
+npm install
+copy frontend\.env.example frontend\.env   # lalu isi GEMINI_API_KEY
+npm run server
+```
 
-The `backend/.env.local` file is automatically generated when you download this application.
-It contains essential Google Cloud environment variables pre-configured based on your project settings at the time of download.
+Server berjalan di `http://localhost:8080` (atau sesuai `PORT`). Cek dengan:
 
-The variables set in `backend/.env.local` are:
-*   `API_BACKEND_PORT`: The port the backend API server listens on (e.g., `5000`).
-*   `API_PAYLOAD_MAX_SIZE`: The maximum size of the request payload accepted by the backend server (e.g., `5mb`).
-*   `GOOGLE_CLOUD_LOCATION`: The Google Cloud region associated with your project.
-*   `GOOGLE_CLOUD_PROJECT`: Your Google Cloud Project ID.
+```powershell
+curl http://localhost:8080/api/health
+```
 
-**Note:** These variables are automatically populated during the download process.
-You can modify the values in `backend/.env.local` if you need to change them.
+`frontend/.env` dimuat otomatis saat server mulai. Variabel yang sudah diset di environment tidak ditimpa.
 
-## Installation and Running the App
+### Variabel environment
 
-To install dependencies and run your Google Cloud Vertex AI Studio App locally, execute the following command:
+| Variabel | Wajib | Keterangan |
+|---|---|---|
+| `GEMINI_API_KEY` | salah satu | API key Gemini. Jika diisi, dipakai lebih dulu. |
+| `GOOGLE_CLOUD_PROJECT` | salah satu | Project ID Google Cloud untuk **Vertex AI** (memakai Application Default Credentials, `gcloud auth application-default login`). Dipakai hanya jika `GEMINI_API_KEY` kosong. |
+| `GOOGLE_CLOUD_LOCATION` | tidak | Region Vertex AI. Bawaan: `global`. |
+| `GEMINI_MODEL` | tidak | Nama model. Bawaan: `gemini-3.8-flash`. Periksa bahwa nama ini tersedia untuk akunmu. |
+| `PORT` | tidak | Port server. Bawaan: `8080`. |
 
-```bash
-npm install && npm run dev
+Jika tidak ada kredensial sama sekali, `POST /api/classify` menjawab `500` dengan pesan yang menjelaskan variabel apa yang harus diisi.
+
+## Endpoint
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/api/health` | Cek hidup: `{"status":"ok"}` |
+| POST | `/api/classify` | Klasifikasi satu foto sampah |
+
+Semua jalur `/api/*` selalu menjawab JSON, termasuk saat error. Error berbentuk `{ "error": "...", "detail": "..." }`.
+
+`POST /api/classify`, body JSON:
+
+```json
+{ "imageBase64": "<base64 tanpa prefix data:>", "mimeType": "image/jpeg" }
+```
+
+- `mimeType`: `image/jpeg`, `image/png`, atau `image/webp`.
+- Ukuran foto maksimal 10 MB.
+- Batas 20 permintaan per menit per IP (disimpan di memori server).
+
+Contoh (PowerShell, mengirim `foto.jpg`):
+
+```powershell
+$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("foto.jpg"))
+$body = @{ imageBase64 = $b64; mimeType = "image/jpeg" } | ConvertTo-Json
+Invoke-RestMethod -Uri http://localhost:8080/api/classify -Method Post -ContentType "application/json" -Body $body
+```
+
+Respons sukses:
+
+```json
+{
+  "item_name": "Botol plastik PET",
+  "category": "anorganik",
+  "confidence": "tinggi",
+  "disposal_steps": ["Kosongkan isi botol", "..."],
+  "recycle_tips": ["..."],
+  "impact_fact": "..."
+}
+```
+
+`category`: `organik | anorganik | b3 | residu | tidak_yakin`. `confidence`: `tinggi | sedang | rendah`.
+
+Kode status: `200` sukses, `400` foto/body tidak valid, `413` body terlalu besar, `429` melewati batas permintaan, `500` kredensial Gemini belum siap, `502` model gagal, `504` model melewati batas waktu 20 detik.
+
+## Menjalankan web app
+
+Build web lalu jalankan server (server melayani hasil build di port yang sama):
+
+```powershell
+npm run build --prefix frontend
+npm run server
+```
+
+`npm run dev-frontend` menjalankan Vite dengan hot reload, tetapi konfigurasi Vite hanya mem-proxy `/api-proxy` dan `/ws-proxy` (ke `backend/`), bukan `/api/classify`. Karena itu klasifikasi tidak tersedia di mode ini. Untuk mencoba web, pakai build + `npm run server` seperti di atas.
+
+### Proxy Vertex (`backend/`)
+
+Opsional dan tidak diperlukan untuk menjalankan PilahIn. Jika ingin menjalankannya (`npm run dev-backend`), buat `backend/.env.local` berisi `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, dan `PROXY_HEADER` (ketiganya wajib; server berhenti jika kosong), dengan opsional `API_BACKEND_PORT` (bawaan 5000) dan `API_PAYLOAD_MAX_SIZE`. Proxy ini memakai Application Default Credentials (`gcloud auth application-default login`).
+
+## Tes
+
+```powershell
+npm test
+```
+
+Menjalankan tes server (`node --test`): validasi hasil model dan request, perilaku HTTP (health, 404 JSON, 400 untuk foto tidak valid, 500 tanpa kredensial), dan rate limit. Tes tidak memanggil Gemini, jadi tidak butuh kredensial.
+
+## Deploy
+
+`frontend/Dockerfile` membangun web dan menjalankan `server/index.mjs` di port `8080`. Set `GEMINI_API_KEY` (atau `GOOGLE_CLOUD_PROJECT`) sebagai environment variable pada layanan tempat kamu men-deploy (mis. Cloud Run).
+
+## Lisensi dan catatan
+
+Proyek hasil pengembangan pribadi. File `backend/server.js` dan `frontend/vertex-ai-proxy-interceptor.js` berasal dari template Vertex AI Studio (Copyright Google LLC, Apache-2.0, sesuai header di masing-masing file).

@@ -1,21 +1,30 @@
-import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import express from 'express';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  normalizeAndValidateResult,
+  stripJsonFences,
+  validateClassifyRequest,
+} from './lib/validation.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DIST_DIR = path.resolve(__dirname, '../dist');
+const INDEX_HTML = path.join(DIST_DIR, 'index.html');
+
+// Muat frontend/.env jika ada (variabel yang sudah diset di environment tidak ditimpa).
+const ENV_FILE = path.resolve(__dirname, '../.env');
+if (fs.existsSync(ENV_FILE) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(ENV_FILE);
+}
 
 const PORT = Number(process.env.PORT) || 8080;
 const REQUEST_TIMEOUT_MS = 20000;
 const MAX_RETRIES = 1;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 20;
-
-const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const VALID_CATEGORIES = new Set(['organik', 'anorganik', 'b3', 'residu', 'tidak_yakin']);
-const VALID_CONFIDENCES = new Set(['tinggi', 'sedang', 'rendah']);
 
 const SYSTEM_INSTRUCTION =
   "Kamu adalah asisten pemilah sampah untuk pengguna di Indonesia. Identifikasi benda utama pada foto dan klasifikasikan sesuai pemilahan sampah di Indonesia (organik, anorganik, B3, residu). Jawab hanya dalam JSON sesuai skema, Bahasa Indonesia, ringkas dan praktis. Untuk B3, selalu sertakan peringatan keselamatan dan anjuran membawa ke titik pengumpulan khusus. Jika gambar bukan sampah, buram, atau berisi banyak benda tak jelas, kembalikan category 'tidak_yakin' dan sarankan memotret ulang satu benda dari dekat. Jangan mengarang fakta; jika ragu, turunkan confidence.";
@@ -105,75 +114,6 @@ setInterval(() => {
   }
 }, RATE_LIMIT_WINDOW_MS).unref();
 
-function stripJsonFences(raw) {
-  const trimmed = String(raw || '').trim();
-  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (match && match[1]) {
-    return match[1].trim();
-  }
-  const first = trimmed.indexOf('{');
-  const last = trimmed.lastIndexOf('}');
-  if (first !== -1 && last > first) {
-    return trimmed.slice(first, last + 1);
-  }
-  return trimmed;
-}
-
-function normalizeAndValidateResult(payload) {
-  if (!payload || typeof payload !== 'object') {
-    throw new Error('INVALID_JSON_PAYLOAD: Hasil respons model bukan objek JSON valid');
-  }
-
-  const itemName = typeof payload.item_name === 'string' ? payload.item_name.trim() : '';
-  const category =
-    typeof payload.category === 'string' ? payload.category.trim().toLowerCase() : '';
-  const rawConfidence =
-    typeof payload.confidence === 'string' ? payload.confidence.trim().toLowerCase() : '';
-  const impactFact =
-    typeof payload.impact_fact === 'string' ? payload.impact_fact.trim() : '';
-
-  if (!itemName || !VALID_CATEGORIES.has(category)) {
-    throw new Error(
-      `INVALID_JSON_FIELDS: item_name="${itemName}", category="${category}" (wajib: ${Array.from(
-        VALID_CATEGORIES
-      ).join(', ')})`
-    );
-  }
-
-  const confidence = VALID_CONFIDENCES.has(rawConfidence) ? rawConfidence : 'sedang';
-
-  const disposalSteps = Array.isArray(payload.disposal_steps)
-    ? payload.disposal_steps
-        .filter((s) => typeof s === 'string' && s.trim().length > 0)
-        .map((s) => s.trim())
-        .slice(0, 4)
-    : [];
-
-  const recycleTips = Array.isArray(payload.recycle_tips)
-    ? payload.recycle_tips
-        .filter((s) => typeof s === 'string' && s.trim().length > 0)
-        .map((s) => s.trim())
-        .slice(0, 3)
-    : [];
-
-  return {
-    item_name: itemName,
-    category,
-    confidence,
-    disposal_steps:
-      disposalSteps.length > 0
-        ? disposalSteps
-        : [
-            'Pisahkan benda ini dari jenis sampah lain.',
-            'Buang ke wadah sampah yang sesuai dengan kategorinya.',
-          ],
-    recycle_tips: recycleTips,
-    impact_fact:
-      impactFact ||
-      'Memilah sampah dari rumah membantu menekan jumlah sampah yang berakhir di TPA.',
-  };
-}
-
 async function withTimeout(promise, ms) {
   let timer;
   const timeoutPromise = new Promise((_, reject) => {
@@ -189,14 +129,28 @@ async function withTimeout(promise, ms) {
   }
 }
 
+/**
+ * Membuat klien Gemini dari environment.
+ * - GEMINI_API_KEY → Gemini API biasa.
+ * - Jika tidak ada, GOOGLE_CLOUD_PROJECT (+ GOOGLE_CLOUD_LOCATION, default "global") → Vertex AI
+ *   dengan Application Default Credentials.
+ */
 function createGenAIClient() {
   const geminiKey = process.env.GEMINI_API_KEY;
   if (geminiKey) {
     return new GoogleGenAI({ apiKey: geminiKey });
   }
+
+  const project = process.env.GOOGLE_CLOUD_PROJECT;
+  if (!project) {
+    throw new Error(
+      'Kredensial Gemini belum diatur. Isi GEMINI_API_KEY, atau GOOGLE_CLOUD_PROJECT (dan GOOGLE_CLOUD_LOCATION) untuk Vertex AI.'
+    );
+  }
+
   return new GoogleGenAI({
     vertexai: true,
-    project: process.env.GOOGLE_CLOUD_PROJECT || 'gdp-event-yi5x6h',
+    project,
     location: process.env.GOOGLE_CLOUD_LOCATION || 'global',
   });
 }
@@ -238,7 +192,7 @@ async function callGeminiOnce(ai, imageBase64, mimeType) {
   return normalizeAndValidateResult(parsed);
 }
 
-const app = express();
+export const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '15mb' }));
@@ -250,27 +204,12 @@ app.get('/api/health', (_req, res) => {
 
 // Classification endpoint
 app.post('/api/classify', checkRateLimit, async (req, res) => {
-  const { imageBase64, mimeType } = req.body || {};
-
-  if (
-    typeof imageBase64 !== 'string' ||
-    imageBase64.length < 32 ||
-    typeof mimeType !== 'string' ||
-    !ALLOWED_MIME_TYPES.has(mimeType.toLowerCase())
-  ) {
-    return res.status(400).json({
-      error: 'Data foto tidak valid. Gunakan gambar JPG, PNG, atau WebP.',
-      detail: `MimeType: ${mimeType || 'kosong'}, Ukuran base64: ${imageBase64?.length || 0}`,
-    });
+  const validation = validateClassifyRequest(req.body);
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error, detail: validation.detail });
   }
-
-  const estimatedBytes = Math.floor((imageBase64.length * 3) / 4);
-  if (estimatedBytes > 10 * 1024 * 1024) {
-    return res.status(400).json({
-      error: 'Ukuran foto melebihi batas maksimal 10 MB.',
-      detail: `Ukuran: ${(estimatedBytes / (1024 * 1024)).toFixed(2)} MB`,
-    });
-  }
+  const { imageBase64 } = req.body;
+  const { mimeType } = validation;
 
   let ai;
   try {
@@ -286,7 +225,7 @@ app.post('/api/classify', checkRateLimit, async (req, res) => {
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     try {
-      const result = await callGeminiOnce(ai, imageBase64, mimeType.toLowerCase());
+      const result = await callGeminiOnce(ai, imageBase64, mimeType);
       return res.status(200).json(result);
     } catch (err) {
       lastError = err;
@@ -317,13 +256,48 @@ app.post('/api/classify', checkRateLimit, async (req, res) => {
   });
 });
 
-// Serve frontend static build on the same port
-app.use(express.static(DIST_DIR));
-app.get('*', (_req, res) => {
-  res.sendFile(path.join(DIST_DIR, 'index.html'));
+// Path /api/* yang tidak dikenal harus selalu JSON, bukan HTML dari fallback SPA.
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
 });
 
-app.listen(PORT, () => {
-  console.log(`[PilahIn Server] Siap di port ${PORT}`);
-  console.log(`[PilahIn Server] Health check: http://localhost:${PORT}/api/health`);
+// Serve frontend static build on the same port
+app.use(express.static(DIST_DIR));
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return next();
+  }
+  if (!fs.existsSync(INDEX_HTML)) {
+    return res
+      .status(404)
+      .type('text/plain')
+      .send('Frontend belum di-build. Jalankan "npm run build" di folder frontend, atau pakai endpoint /api/*.');
+  }
+  return res.sendFile(INDEX_HTML);
 });
+
+// Penanganan error terakhir: body JSON rusak / terlalu besar harus dijawab JSON.
+// eslint-disable-next-line no-unused-vars
+app.use((err, _req, res, next) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Ukuran data melebihi batas yang diizinkan.' });
+  }
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ error: 'Body permintaan bukan JSON yang valid.' });
+  }
+  console.error('[PilahIn Server] Error tak terduga:', err);
+  return res.status(500).json({ error: 'Terjadi kesalahan pada server.' });
+});
+
+const isMainModule =
+  Boolean(process.argv[1]) && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+
+if (isMainModule) {
+  app.listen(PORT, () => {
+    console.log(`[PilahIn Server] Siap di port ${PORT}`);
+    console.log(`[PilahIn Server] Health check: http://localhost:${PORT}/api/health`);
+  });
+}
