@@ -12,7 +12,7 @@ export const Footer: React.FC = () => {
         <span aria-hidden="true" className="text-[#86EFAC]">•</span>
         <span>Mendukung SDG 11 &amp; 12</span>
       </div>
-      <p className="text-xs text-[#6B7280]">Dibuat untuk DevFest 2026 Surabaya</p>
+      <p className="text-xs text-[#6B7280]">PilahIn · Pilah sampah dari satu foto</p>
     </footer>
   );
 };
