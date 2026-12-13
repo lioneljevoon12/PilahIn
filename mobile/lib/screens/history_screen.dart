@@ -9,9 +9,11 @@ import '../core/value_estimate.dart';
 import '../models/material_price.dart';
 import '../models/enums.dart';
 import '../models/history_entry.dart';
+import '../state/account_controller.dart';
 import '../state/history_provider.dart';
 import '../state/price_providers.dart';
 import '../state/tab_state.dart';
+import '../widgets/account_section.dart';
 import '../widgets/common.dart';
 
 /// Layar Riwayat: statistik, streak, dan daftar benda yang pernah dipilah.
@@ -31,11 +33,28 @@ class HistoryScreen extends ConsumerWidget {
       ),
       // Riwayat tidak pernah melempar error (kegagalan baca menjadi daftar kosong),
       // tetapi jika ada, tampilkan keadaan kosong alih-alih layar rusak.
-      error: (_, _) => const _EmptyHistory(),
+      error: (_, _) => const _EmptyWithAccount(),
       data: (entries) {
-        if (entries.isEmpty) return const _EmptyHistory();
+        if (entries.isEmpty) return const _EmptyWithAccount();
         return _HistoryContent(entries: entries, stats: stats, now: now);
       },
+    );
+  }
+}
+
+/// Keadaan kosong. Ajakan masuk tetap tampil: di HP baru, riwayat kosong justru saat orang ingin memulihkannya.
+class _EmptyWithAccount extends StatelessWidget {
+  const _EmptyWithAccount();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _EmptyHistory(),
+        SizedBox(height: 16),
+        AccountSection(),
+      ],
     );
   }
 }
@@ -48,12 +67,15 @@ class _HistoryContent extends ConsumerWidget {
   final DateTime now;
 
   Future<void> _confirmClear(BuildContext context, WidgetRef ref) async {
+    final inCloud = ref.read(accountProvider).isGoogle;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Hapus semua riwayat?'),
-        content: const Text(
-          'Seluruh riwayat dan streak-mu akan dihapus dari perangkat ini. Tindakan ini tidak bisa dibatalkan.',
+        content: Text(
+          inCloud
+              ? 'Seluruh riwayat dan streak-mu akan dihapus dari perangkat ini dan dari akun Google-mu. Tindakan ini tidak bisa dibatalkan.'
+              : 'Seluruh riwayat dan streak-mu akan dihapus dari perangkat ini. Tindakan ini tidak bisa dibatalkan.',
         ),
         actions: [
           TextButton(
@@ -103,6 +125,8 @@ class _HistoryContent extends ConsumerWidget {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        const AccountSection(),
         if (table != null && table.cities.length > 1) ...[
           const SizedBox(height: 12),
           _CityPicker(table: table),
@@ -212,10 +236,12 @@ class _HistoryContent extends ConsumerWidget {
           compact: true,
         ),
         const SizedBox(height: 12),
-        const Text(
-          'Riwayat hanya disimpan di perangkat ini. Foto tidak pernah disimpan.',
+        Text(
+          ref.watch(accountProvider.select((a) => a.isGoogle))
+              ? 'Riwayat disimpan di perangkat ini dan di akun Google-mu. Foto tidak pernah disimpan.'
+              : 'Riwayat hanya disimpan di perangkat ini. Foto tidak pernah disimpan.',
           textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: AppColors.textMuted, height: 1.5),
+          style: const TextStyle(fontSize: 12, color: AppColors.textMuted, height: 1.5),
         ),
       ],
     );

@@ -1,15 +1,21 @@
 {
   "name": "pilahin",
   "private": true,
-  "workspaces": ["frontend", "backend"],
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
   "scripts": {
     "dev-frontend": "npm run dev --prefix frontend",
     "dev-backend": "npm run dev --prefix backend",
     "dev": "concurrently \"npm run dev-frontend\" \"npm run dev-backend\"",
     "server": "npm run server --prefix frontend",
-    "test": "npm test --prefix frontend"
+    "test": "npm test --prefix frontend",
+    "test:rules": "npx --yes firebase-tools@latest emulators:exec --only firestore --project demo-pilahin --config firebase/firebase.json \"node --test firebase/test\""
   },
   "devDependencies": {
-    "concurrently": "^10.1.0"
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "concurrently": "^10.1.0",
+    "firebase": "^12.19.0"
   }
 }

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/history_stats.dart';
 import '../models/history_entry.dart';
 import '../services/history_repository.dart';
+import 'sync_controller.dart';
 
 /// Batas jumlah entri riwayat. Yang terlama dibuang lebih dulu.
 const int maxHistoryEntries = 200;
@@ -41,6 +44,29 @@ class HistoryNotifier extends AsyncNotifier<List<HistoryEntry>> {
     } catch (e) {
       debugPrint('[PilahIn] Gagal menyimpan riwayat: $e');
     }
+    _pushToCloud([entry]);
+  }
+
+  /// Memberi tahu sinkron ada entri baru. Tidak melakukan apa pun kecuali pengguna masuk dengan
+  /// Google, dan tidak pernah menggagalkan pencatatan lokal.
+  void _pushToCloud(List<HistoryEntry> entries) {
+    try {
+      unawaited(ref.read(syncControllerProvider.notifier).onLocalAdded(entries));
+    } catch (e) {
+      debugPrint('[PilahIn] Sinkron entri baru dilewati: ${e.runtimeType}');
+    }
+  }
+
+  /// Menimpa seluruh riwayat lokal dengan [entries] (hasil gabungan dari sinkron). Hanya lokal:
+  /// tidak memicu sinkron lagi.
+  Future<void> replaceAll(List<HistoryEntry> entries) async {
+    final updated = entries.take(maxHistoryEntries).toList(growable: false);
+    state = AsyncData(updated);
+    try {
+      await ref.read(historyRepositoryProvider).save(updated);
+    } catch (e) {
+      debugPrint('[PilahIn] Gagal menyimpan riwayat: $e');
+    }
   }
 
   /// Menambah beberapa entri sekaligus dengan satu kali simpan. Urutan [entries] dipertahankan:
@@ -55,15 +81,24 @@ class HistoryNotifier extends AsyncNotifier<List<HistoryEntry>> {
     } catch (e) {
       debugPrint('[PilahIn] Gagal menyimpan riwayat: $e');
     }
+    _pushToCloud(entries);
   }
 
-  /// Menghapus semua riwayat.
-  Future<void> clear() async {
+  /// Menghapus semua riwayat di perangkat. [syncToCloud] `true` (bawaan) ikut menghapus di cloud
+  /// bila pengguna masuk dengan Google; keluar dari akun memakai `false` agar data cloud tetap utuh.
+  Future<void> clear({bool syncToCloud = true}) async {
     state = const AsyncData([]);
     try {
       await ref.read(historyRepositoryProvider).clear();
     } catch (e) {
       debugPrint('[PilahIn] Gagal menghapus riwayat: $e');
+    }
+    if (syncToCloud) {
+      try {
+        unawaited(ref.read(syncControllerProvider.notifier).onLocalCleared());
+      } catch (e) {
+        debugPrint('[PilahIn] Penghapusan di cloud dilewati: ${e.runtimeType}');
+      }
     }
   }
 }

@@ -232,6 +232,61 @@ Ini dikerjakan manual di [Firebase Console](https://console.firebase.google.com)
 
 Di app, identitas disiapkan di latar belakang saat dibuka dan **tidak pernah memblokir app**: tanpa jaringan atau tanpa konfigurasi Firebase, riwayat dan layar lain tetap bisa dipakai. Jika server menjawab `401/403`, app menyegarkan token **sekali** lalu mencoba ulang; bila masih ditolak, tampil "Tidak bisa memverifikasi aplikasi. Coba lagi nanti.". Kuota harian habis tampil sebagai pesan tersendiri tanpa tombol coba lagi.
 
+## Login Google dan sinkron riwayat
+
+**Opsional.** Tanpa login, semua fitur bekerja seperti biasa dan riwayat hanya ada di perangkat. Login Google hanya ditawarkan lewat banner di layar Riwayat (tidak ada pop-up di tempat lain).
+
+Yang dicadangkan: riwayat (maks 200 entri), pilihan kota, dan karena streak serta tabungan dihitung dari riwayat, keduanya ikut pulih. **Tanpa foto, tanpa nama atau email.** Nama/email Google hanya tampil di layar ("Masuk sebagai …") dari sesi lokal dan tidak pernah disimpan.
+
+Model data Firestore:
+
+```
+users/{uid}                    { city, updated_at }
+users/{uid}/history/{entryId}  { ts, item_name, category, material, source }
+```
+
+Perilaku:
+
+- **Local-first.** Layar selalu membaca penyimpanan lokal; cloud hanya cadangan. Tanpa jaringan app berfungsi penuh, dan kegagalan sinkron hanya menampilkan status kecil **"Belum tersinkron. Ketuk untuk coba lagi"**, bukan galat.
+- **Sinkron penuh** (baca ≤ 200 dokumen) saat masuk dan saat app dibuka. **Entri baru didorong satu per satu tanpa membaca apa pun**, agar hemat kuota Firestore. Perubahan yang tertunda dikejar pada sinkron berikutnya.
+- **Gabungan, bukan timpa.** Riwayat lokal dan cloud digabung berdasarkan `id` (tanpa duplikat), terbaru dulu, dipotong ke 200 terbaru.
+- **Masuk dari akun anonim** menautkan (`linkWithCredential`), sehingga `uid` dan data lokal terbawa. Jika akun Google itu sudah punya data (`credential-already-in-use`), app masuk ke akun tersebut lalu menggabungkan riwayat lokal ke dalamnya, tanpa duplikat dan tanpa kehilangan data.
+- **Hapus riwayat** saat masuk Google juga menghapusnya di cloud. Jika cloud tidak terjangkau, penandanya disimpan supaya sinkron berikutnya menyelesaikannya dan data lama **tidak hidup kembali**.
+- **Keluar** menawarkan kotak "Hapus juga riwayat di perangkat ini" (**tercentang secara bawaan**, demi perangkat bersama). Data di cloud tidak disentuh dan kembali saat masuk lagi. App kembali ke identitas anonim yang baru.
+- **Hapus akun dan data** menghapus dokumen Firestore dulu (selagi masih punya akses), lalu akun Firebase (dengan login ulang Google bila Firebase memintanya), lalu riwayat di perangkat. Kebijakan Google Play mewajibkan ini untuk app yang menawarkan pembuatan akun.
+- Nama benda dipotong ke 100 karakter saat ditulis ke cloud (server tidak membatasi panjang `item_name`), supaya satu entri panjang tidak menggagalkan seluruh sinkron. Salinan lokal tetap utuh.
+
+### Aturan keamanan
+
+`firebase/firestore.rules` (bersama `firebase/firebase.json`): hanya pemilik (`request.auth.uid == uid`) yang boleh membaca dan menulis `users/{uid}/**`; semua jalur lain ditolak. Saat menulis, `category`, `material`, dan `source` harus nilai yang dikenal, panjang string dibatasi, dan **field di luar daftar ditolak** (jadi foto, nama, atau email tidak bisa ditulis).
+
+Dua jenis tes:
+
+```powershell
+# Tidak butuh emulator: memastikan daftar nilai dan field di aturan sama dengan model di app.
+node --test firebase/test/drift.test.mjs
+
+# Butuh Firebase Emulator (Java 11+, internet untuk mengunduh emulator saat pertama kali).
+# Memakai proyek demo "demo-pilahin", tidak menyentuh project Firebase yang sebenarnya.
+# Port 8085 (bukan 8080 supaya tidak bentrok dengan XAMPP).
+npm run test:rules
+```
+
+`npm run test:rules` memverifikasi, antara lain, bahwa pengguna A tidak bisa membaca atau menulis data pengguna B dan bahwa tulis dengan field tak dikenal ditolak.
+
+> Catatan keamanan: aturan mengikuti PRD (pemilik mana pun yang punya `request.auth`, termasuk anonim). Pengguna anonim bisa menulis ke jalurnya sendiri sampai 200+ dokumen kecil; aturan tidak membatasi jumlah dokumen. Bila ingin lebih ketat, tambahkan `request.auth.token.firebase.sign_in_provider != 'anonymous'` pada `isOwner`; setelah login, app menyegarkan token supaya klaim penyedia ikut terbaru.
+
+### Menyiapkan Firebase untuk Fase 8 (pemilik proyek)
+
+1. **Authentication → Sign-in method → Add new provider → Google → Enable**, isi *project support email*, lalu simpan. Ini otomatis membuat klien OAuth web yang dibutuhkan login Google.
+2. **Project settings → app Android → Add fingerprint**: daftarkan SHA-1 **dan SHA-256** keystore debug (perintah `keytool` di bagian Menyiapkan Firebase di atas), dan nanti juga milik keystore rilis. Tanpa ini login Google gagal.
+3. **Unduh ulang `google-services.json`** ke `mobile/android/app/` (berkas lama belum memuat klien OAuth web, sehingga login Google akan gagal dengan "serverClientId must be provided"). Berkas ini diabaikan git.
+4. **Build → Firestore Database → Create database** (mode produksi). Lokasi tidak bisa diubah setelah dibuat; pilih yang terdekat dengan penggunamu (mis. Jakarta, `asia-southeast2`).
+5. **Terapkan aturan**: salin isi `firebase/firestore.rules` ke tab **Rules** di konsol lalu **Publish**, atau dengan Firebase CLI: `firebase deploy --only firestore:rules --config firebase/firebase.json --project <project-id>` (setelah `firebase login`).
+6. Lihat halaman harga Firebase untuk kuota gratis Firestore (paket Spark); sinkron dirancang hemat baca.
+
+Teks privasi di app: foto tidak pernah disimpan; riwayat disimpan di perangkat dan, jika pengguna masuk dengan Google, di akun Google-nya.
+
 ## Data harga (perkiraan nilai rupiah)
 
 Setelah memindai botol PET, kardus, kaleng, dan sejenisnya, app bisa menampilkan perkiraan harga beli bank sampah/pengepul per kg, serta "tabungan sampah" di tab Riwayat.
@@ -336,6 +391,7 @@ Fitur di dalam app:
 - **Audit isi tong sampah.** Dari beranda, pilih jenis kantong (opsional) lalu foto isinya. Hasilnya daftar benda dengan lencana kategori; benda yang salah tempat diberi penanda dan teks "Pindahkan ke …", dan mengetuk satu benda membuka lembar detail tanpa panggilan API baru. Bila ada limbah **B3**, peringatan keselamatan selalu tampil, apa pun jenis kantong yang dipilih. Tiap benda dicatat ke riwayat sebagai entri terpisah dengan sumber `audit`.
 - **Riwayat** (tab Riwayat): daftar benda yang pernah dipilah, hitungan hari ini, total, rincian per kategori, dan **streak harian**. Hari dihitung menurut kalender **WIB (UTC+7)**, bukan zona waktu HP. Hasil `tidak_yakin` tidak dicatat.
 - **Penyimpanan lokal.** Riwayat (maksimal 200 entri, yang terlama dibuang) disimpan di perangkat lewat `shared_preferences` pada kunci `pilahin.history.v1`. Yang tersimpan hanya teks (nama benda, kategori, bahan, sumber, waktu), **tidak pernah foto**. Tombol "Hapus riwayat" menghapusnya.
+- **Cadangan cloud (opsional).** Masuk dengan Google dari layar Riwayat untuk mencadangkan riwayat dan memulihkannya di HP lain; lihat [Login Google dan sinkron riwayat](#login-google-dan-sinkron-riwayat).
 
 Tes dan analisis kode:
 

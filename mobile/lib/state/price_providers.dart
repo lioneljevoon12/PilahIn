@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/material_price.dart';
 import '../services/price_service.dart';
 import 'providers.dart';
+import 'sync_controller.dart';
 
 /// Kota bawaan jika belum ada pilihan tersimpan.
 const String defaultCityId = 'surabaya';
@@ -32,9 +35,35 @@ class CityNotifier extends Notifier<String> {
     }
   }
 
-  /// Memilih kota dan menyimpannya.
+  /// Memilih kota dan menyimpannya. Bila masuk dengan Google, pilihan ikut dikirim ke cloud.
   Future<void> select(String cityId) async {
     if (cityId.isEmpty || cityId == state) return;
+    await _store(cityId);
+    try {
+      unawaited(ref.read(syncControllerProvider.notifier).onCityChanged(cityId));
+    } catch (e) {
+      debugPrint('[PilahIn] Sinkron kota dilewati: ${e.runtimeType}');
+    }
+  }
+
+  /// Memakai kota dari cloud. Hanya lokal: tidak dikirim balik.
+  Future<void> adoptRemote(String cityId) async {
+    if (cityId.isEmpty || cityId == state) return;
+    await _store(cityId);
+  }
+
+  /// Mengembalikan ke kota bawaan dan menghapus pilihan tersimpan (setelah akun dihapus).
+  Future<void> resetLocal() async {
+    state = defaultCityId;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(cityStorageKey);
+    } catch (e) {
+      debugPrint('[PilahIn] Gagal mereset pilihan kota: $e');
+    }
+  }
+
+  Future<void> _store(String cityId) async {
     state = cityId;
     try {
       final prefs = await SharedPreferences.getInstance();
