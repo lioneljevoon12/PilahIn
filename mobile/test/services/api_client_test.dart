@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pilahin/core/errors.dart';
 import 'package:pilahin/models/enums.dart';
+import 'package:pilahin/models/follow_up.dart';
 import 'package:pilahin/services/api_client.dart';
 
 import '../helpers/fake_http.dart';
@@ -24,7 +25,7 @@ void main() {
       final request = t.adapter.lastRequest!;
       expect(request.method, 'POST');
       expect(request.path, '/api/classify');
-      expect(request.data, {'imageBase64': 'QUJD', 'mimeType': 'image/jpeg'});
+      expect(request.data, {'imageBase64': 'QUJD', 'mimeType': 'image/jpeg', 'allowFollowUp': true});
       expect(request.contentType, contains('application/json'));
     });
 
@@ -136,6 +137,52 @@ void main() {
     });
   });
 
+  group('ApiClient.classify dengan klarifikasi', () {
+    test('putaran pertama mengizinkan pertanyaan lanjutan dan tanpa klarifikasi', () async {
+      final t = buildClient((_) async => jsonResponse(200, validResult()));
+      await t.client.classify(image);
+      final data = t.adapter.lastRequest!.data as Map;
+      expect(data['allowFollowUp'], true);
+      expect(data.containsKey('clarification'), isFalse);
+    });
+
+    test('putaran kedua mengirim pertanyaan dan jawaban bersama gambar yang sama', () async {
+      final t = buildClient((_) async => jsonResponse(200, validResult()));
+      await t.client.classify(
+        image,
+        clarification: const Clarification(question: 'Botolnya masih ada isinya?', answer: 'Sudah kosong'),
+      );
+      final data = t.adapter.lastRequest!.data as Map;
+      expect(data['imageBase64'], 'QUJD');
+      expect(data['mimeType'], 'image/jpeg');
+      expect(data['allowFollowUp'], true);
+      expect(data['clarification'], {'question': 'Botolnya masih ada isinya?', 'answer': 'Sudah kosong'});
+    });
+
+    test('hasil dengan pertanyaan diurai dan diteruskan', () async {
+      final withQuestion = validResult()
+        ..['confidence'] = 'sedang'
+        ..['follow_up'] = {
+          'question': 'Botolnya masih ada isinya?',
+          'options': ['Masih ada isi', 'Sudah kosong'],
+        };
+      final t = buildClient((_) async => jsonResponse(200, withQuestion));
+      final result = await t.client.classify(image);
+      expect(result.followUp, isNotNull);
+      expect(result.followUp!.question, 'Botolnya masih ada isinya?');
+      expect(result.followUp!.options, ['Masih ada isi', 'Sudah kosong']);
+    });
+
+    test('400 pada klarifikasi tetap dipetakan ke invalidFile dan tidak diulang', () async {
+      final t = buildClient((_) async => jsonResponse(400, {'error': 'Klarifikasi tidak valid.'}));
+      await expectLater(
+        t.client.classify(image, clarification: const Clarification(question: 'q', answer: 'a')),
+        failsWith(ErrorKind.invalidFile),
+      );
+      expect(t.adapter.calls, 1);
+    });
+  });
+
   group('ApiClient.classifyText', () {
     test('200 → ClassificationResult, memanggil /api/classify-text dengan body {text}', () async {
       final t = buildClient((_) async => jsonResponse(200, validResult()));
@@ -154,6 +201,8 @@ void main() {
       final data = t.adapter.lastRequest!.data as Map;
       expect(data.containsKey('imageBase64'), isFalse);
       expect(data.containsKey('mimeType'), isFalse);
+      expect(data.containsKey('allowFollowUp'), isFalse, reason: 'teks tidak memakai klarifikasi');
+      expect(data.containsKey('clarification'), isFalse);
     });
 
     test('400 → invalidFile dengan judul "Teks tidak valid", tidak diulang', () async {

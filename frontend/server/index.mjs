@@ -4,15 +4,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
 import {
-  RESPONSE_SCHEMA,
-  SYSTEM_INSTRUCTION,
   TEXT_SYSTEM_INSTRUCTION,
+  buildClarificationPrompt,
+  buildResponseSchema,
+  buildSystemInstruction,
   buildTextPrompt,
 } from './lib/gemini-config.mjs';
 import {
+  applyFollowUpPolicy,
   normalizeAndValidateResult,
   stripJsonFences,
   stripResinCode,
+  validateClarification,
   validateClassifyRequest,
   validateClassifyTextRequest,
 } from './lib/validation.mjs';
@@ -60,6 +63,11 @@ function checkRateLimit(req, res, next) {
 
   entry.count += 1;
   return next();
+}
+
+/** Hanya untuk tes: mengosongkan penghitung pembatas laju. */
+export function resetRateLimitForTests() {
+  rateLimitStore.clear();
 }
 
 setInterval(() => {
@@ -112,7 +120,15 @@ function createGenAIClient() {
   });
 }
 
-async function callGeminiOnce(ai, { parts, systemInstruction }) {
+// Pabrik klien Gemini. Bisa diganti di tes agar perilaku endpoint teruji tanpa memanggil model.
+let clientFactory = createGenAIClient;
+
+/** Hanya untuk tes: mengganti pabrik klien Gemini. Tanpa argumen mengembalikan yang asli. */
+export function setGenAIClientFactoryForTests(factory) {
+  clientFactory = factory || createGenAIClient;
+}
+
+async function callGeminiOnce(ai, { parts, systemInstruction, responseSchema }) {
   const response = await withTimeout(
     ai.models.generateContent({
       model: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
@@ -121,7 +137,7 @@ async function callGeminiOnce(ai, { parts, systemInstruction }) {
         systemInstruction,
         temperature: 0.2,
         responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA,
+        responseSchema,
       },
     }),
     REQUEST_TIMEOUT_MS
@@ -145,10 +161,13 @@ async function callGeminiOnce(ai, { parts, systemInstruction }) {
  * @param options.systemInstruction  instruksi sistem
  * @param options.postProcess        (opsional) penyesuaian hasil sebelum dikirim
  */
-async function respondWithClassification(res, { parts, systemInstruction, postProcess }) {
+async function respondWithClassification(
+  res,
+  { parts, systemInstruction, responseSchema, postProcess, followUp = {} }
+) {
   let ai;
   try {
-    ai = createGenAIClient();
+    ai = clientFactory();
   } catch (initErr) {
     console.error('[PilahIn Server] Error inisialisasi Gemini client:', initErr);
     return res.status(500).json({
@@ -160,8 +179,10 @@ async function respondWithClassification(res, { parts, systemInstruction, postPr
   let lastError;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     try {
-      const result = await callGeminiOnce(ai, { parts, systemInstruction });
-      return res.status(200).json(postProcess ? postProcess(result) : result);
+      const result = await callGeminiOnce(ai, { parts, systemInstruction, responseSchema });
+      const processed = postProcess ? postProcess(result) : result;
+      // Kebijakan follow_up selalu terakhir, apa pun jalurnya: tanpa permintaan, field dihapus.
+      return res.status(200).json(applyFollowUpPolicy(processed, followUp));
     } catch (err) {
       lastError = err;
       console.error(
@@ -201,21 +222,43 @@ app.get('/api/health', (_req, res) => {
   res.status(200).json({ status: 'ok' });
 });
 
-// Klasifikasi dari foto
+// Klasifikasi dari foto.
+//
+// Opsional: `allowFollowUp: true` mengizinkan satu pertanyaan klarifikasi (klien baru saja;
+// klien lama tidak mengirimnya sehingga tidak pernah melihat field follow_up), dan
+// `clarification: { question, answer }` menandai putaran kedua yang wajib berakhir final.
 app.post('/api/classify', checkRateLimit, async (req, res) => {
   const validation = validateClassifyRequest(req.body);
   if (!validation.ok) {
     return res.status(400).json({ error: validation.error, detail: validation.detail });
   }
 
+  const clarificationCheck = validateClarification(req.body.clarification);
+  if (!clarificationCheck.ok) {
+    return res
+      .status(400)
+      .json({ error: clarificationCheck.error, detail: clarificationCheck.detail });
+  }
+
+  const allowFollowUp = req.body.allowFollowUp === true;
+  const clarification = clarificationCheck.clarification;
+  const mode = { allowFollowUp, clarified: clarification !== null };
+
+  const parts = [
+    { inlineData: { mimeType: validation.mimeType, data: req.body.imageBase64 } },
+    {
+      text: 'Identifikasi sampah utama pada foto ini dan kembalikan hasilnya dalam format JSON sesuai skema.',
+    },
+  ];
+  if (clarification) {
+    parts.push({ text: buildClarificationPrompt(clarification) });
+  }
+
   return respondWithClassification(res, {
-    parts: [
-      { inlineData: { mimeType: validation.mimeType, data: req.body.imageBase64 } },
-      {
-        text: 'Identifikasi sampah utama pada foto ini dan kembalikan hasilnya dalam format JSON sesuai skema.',
-      },
-    ],
-    systemInstruction: SYSTEM_INSTRUCTION,
+    parts,
+    systemInstruction: buildSystemInstruction(mode),
+    responseSchema: buildResponseSchema(mode),
+    followUp: mode,
   });
 });
 
@@ -229,6 +272,7 @@ app.post('/api/classify-text', checkRateLimit, async (req, res) => {
   return respondWithClassification(res, {
     parts: [{ text: buildTextPrompt(validation.text) }],
     systemInstruction: TEXT_SYSTEM_INSTRUCTION,
+    responseSchema: buildResponseSchema(),
     // Tanpa foto, kode resin tidak mungkin terbaca, jadi tidak boleh ada.
     postProcess: stripResinCode,
   });

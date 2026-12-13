@@ -75,6 +75,8 @@ Semua jalur `/api/*` selalu menjawab JSON, termasuk saat error. Error berbentuk 
 
 - `mimeType`: `image/jpeg`, `image/png`, atau `image/webp`.
 - Ukuran foto maksimal 10 MB.
+- `allowFollowUp` (opsional, hanya `true` yang dihitung): mengizinkan satu pertanyaan klarifikasi, lihat di bawah.
+- `clarification` (opsional): `{ "question": "...", "answer": "..." }`, menandai putaran kedua. Maksimal 100 karakter per bagian; bentuk salah menghasilkan `400`.
 - Batas 20 permintaan per menit per IP (disimpan di memori server).
 
 Contoh (PowerShell, mengirim `foto.jpg`):
@@ -112,6 +114,27 @@ Field kemasan dan kreasi bersifat tambahan, sehingga klien lama yang mengabaikan
 | `material` | `pet, hdpe, pp, ps, ldpe_film, kardus, kertas, kaleng_aluminium, logam_lain, kaca, lainnya, none`. Selalu `none` kecuali kategori `anorganik`. |
 | `packaging` | `null` jika bukan kemasan atau tidak ada yang terbaca. `resin_code` hanya diisi jika kodenya benar-benar terlihat di foto, selain itu `null`. `is_multilayer` untuk sachet, kemasan multilayer, atau berlapis aluminium foil (kategori `residu`). `note` maksimal 120 karakter. |
 | `upcycle_ideas` | 0 sampai 2 ide, masing-masing dengan `title` (maks 60 karakter) dan 2 sampai 4 `steps`. **Selalu kosong kecuali kategori `anorganik`**: server mengosongkannya sendiri walau modelnya mengirim, sebagai jaring pengaman (mis. agar baterai B3 tidak pernah mendapat ide kreasi). |
+
+### Pertanyaan lanjutan (`follow_up`)
+
+Kalau kategori suatu benda bergantung pada kondisi yang tidak terlihat di foto (botol masih berisi atau tidak, wadah bersih atau berminyak, bahan campuran), AI boleh bertanya **satu kali** sebelum memberi hasil final.
+
+1. **Putaran pertama.** Kirim foto dengan `"allowFollowUp": true`. Respons berisi hasil sementara yang lengkap plus `follow_up`:
+
+   ```json
+   "follow_up": { "question": "Botolnya masih ada isinya?", "options": ["Masih ada isi", "Sudah kosong"] }
+   ```
+
+   `question` maksimal 100 karakter, `options` berisi 2 sampai 4 pilihan singkat (maksimal 40 karakter, saling berbeda). Bila tidak perlu bertanya, nilainya `null`.
+2. **Putaran kedua.** Kirim foto yang **sama** lagi (server tanpa state) bersama `"allowFollowUp": true` dan `"clarification": { "question": "...", "answer": "..." }`. Respons adalah hasil final dengan `follow_up: null`.
+
+Server menegakkan aturan ini sendiri, apa pun jawaban modelnya:
+
+- Tanpa `"allowFollowUp": true`, field `follow_up` **tidak ada sama sekali** di respons. Klien lama (web) tidak berubah.
+- `follow_up` hanya dipertahankan jika benda dikenali sebagai sampah (bukan `tidak_yakin`) **dan** keyakinannya `sedang` atau `rendah`. Foto buram atau bukan sampah tidak pernah memicu pertanyaan.
+- Pada putaran kedua `follow_up` selalu `null`: maksimal satu putaran.
+- `/api/classify-text` tidak pernah bertanya.
+- Pertanyaan dan jawaban dibungkus sebagai string JSON ter-escape dan diperlakukan sebagai data, bukan instruksi.
 
 Kode status: `200` sukses, `400` foto/body tidak valid, `413` body terlalu besar, `429` melewati batas permintaan, `500` kredensial Gemini belum siap, `502` model gagal, `504` model melewati batas waktu 20 detik.
 
@@ -177,6 +200,7 @@ Jika app tampil **layar hitam di emulator** (terjadi saat emulator memakai Impel
 Fitur di dalam app:
 
 - **Foto atau teks.** Ambil foto, pilih dari galeri, atau ketik nama benda di beranda.
+- **Pertanyaan lanjutan.** Jika AI ragu pada foto, app menampilkan satu pertanyaan dengan tombol pilihan besar. Menjawab memberi hasil final yang lebih tepat; **Lewati** menampilkan hasil sementara apa adanya, jadi tidak ada jalan buntu. Hasil baru dicatat ke riwayat setelah final.
 - **Riwayat** (tab Riwayat): daftar benda yang pernah dipilah, hitungan hari ini, total, rincian per kategori, dan **streak harian**. Hari dihitung menurut kalender **WIB (UTC+7)**, bukan zona waktu HP. Hasil `tidak_yakin` tidak dicatat.
 - **Penyimpanan lokal.** Riwayat (maksimal 200 entri, yang terlama dibuang) disimpan di perangkat lewat `shared_preferences` pada kunci `pilahin.history.v1`. Yang tersimpan hanya teks (nama benda, kategori, bahan, sumber, waktu), **tidak pernah foto**. Tombol "Hapus riwayat" menghapusnya.
 

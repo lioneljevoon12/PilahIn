@@ -170,10 +170,117 @@ export function normalizeAndValidateResult(payload) {
           ],
     upcycle_ideas: normalizeUpcycleIdeas(payload.upcycle_ideas, category),
     recycle_tips: recycleTips,
+    follow_up: normalizeFollowUp(payload.follow_up),
     impact_fact:
       impactFact ||
       'Memilah sampah dari rumah membantu menekan jumlah sampah yang berakhir di TPA.',
   };
+}
+
+// ---------------------------------------------------------------- pertanyaan lanjutan
+
+export const MAX_FOLLOW_UP_QUESTION_LENGTH = 100;
+export const MIN_FOLLOW_UP_OPTIONS = 2;
+export const MAX_FOLLOW_UP_OPTIONS = 4;
+export const MAX_FOLLOW_UP_OPTION_LENGTH = 40;
+export const MAX_CLARIFICATION_ANSWER_LENGTH = 100;
+
+function collapse(text) {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Pertanyaan lanjutan dari model: satu pertanyaan dengan 2 sampai 4 pilihan jawaban singkat
+ * yang saling berbeda. Mengembalikan null jika tidak layak (pertanyaan kosong atau
+ * pilihan kurang dari 2 setelah dirapikan).
+ */
+export function normalizeFollowUp(raw) {
+  if (!isPlainObject(raw)) return null;
+
+  const question =
+    typeof raw.question === 'string' ? truncate(collapse(raw.question), MAX_FOLLOW_UP_QUESTION_LENGTH) : '';
+  if (question.length === 0) return null;
+
+  const seen = new Set();
+  const options = [];
+  if (Array.isArray(raw.options)) {
+    for (const item of raw.options) {
+      if (typeof item !== 'string') continue;
+      const option = truncate(collapse(item), MAX_FOLLOW_UP_OPTION_LENGTH);
+      if (option.length === 0) continue;
+      const key = option.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push(option);
+      if (options.length >= MAX_FOLLOW_UP_OPTIONS) break;
+    }
+  }
+  if (options.length < MIN_FOLLOW_UP_OPTIONS) return null;
+
+  return { question, options };
+}
+
+/**
+ * Kebijakan akhir untuk `follow_up`, dijalankan di server apa pun jawaban model.
+ *
+ * - Klien tidak meminta (`allowFollowUp` bukan true): field **dihapus** sepenuhnya, sehingga
+ *   klien lama (web) tidak pernah melihatnya.
+ * - Putaran klarifikasi (`clarified`): selalu null. Maksimal satu putaran.
+ * - Selain itu hanya dipertahankan jika benda dikenali sebagai sampah (bukan tidak_yakin)
+ *   dan keyakinan sedang atau rendah. Foto buram/bukan sampah tidak pernah memicu pertanyaan.
+ */
+export function applyFollowUpPolicy(result, { allowFollowUp = false, clarified = false } = {}) {
+  if (!result) return result;
+  const { follow_up: followUp, ...rest } = result;
+
+  if (allowFollowUp !== true) return rest;
+  if (clarified) return { ...rest, follow_up: null };
+
+  const eligible =
+    rest.category !== 'tidak_yakin' && (rest.confidence === 'sedang' || rest.confidence === 'rendah');
+  return { ...rest, follow_up: eligible ? normalizeFollowUp(followUp) : null };
+}
+
+/**
+ * Memvalidasi klarifikasi dari klien: pertanyaan yang tadi diajukan dan jawaban yang dipilih.
+ * Keduanya hanya data; panjangnya dibatasi.
+ * @returns {{ ok: true, clarification: {question: string, answer: string} | null } | { ok: false, error: string, detail: string }}
+ */
+export function validateClarification(raw) {
+  if (raw === undefined || raw === null) return { ok: true, clarification: null };
+
+  if (!isPlainObject(raw) || typeof raw.question !== 'string' || typeof raw.answer !== 'string') {
+    return {
+      ok: false,
+      error: 'Klarifikasi tidak valid. Sertakan pertanyaan dan jawaban berupa teks.',
+      detail: 'clarification harus berbentuk { question: string, answer: string }',
+    };
+  }
+
+  const question = collapse(raw.question);
+  const answer = collapse(raw.answer);
+
+  if (question.length === 0 || answer.length === 0) {
+    return {
+      ok: false,
+      error: 'Klarifikasi tidak valid. Pertanyaan dan jawaban tidak boleh kosong.',
+      detail: `Panjang pertanyaan: ${question.length}, jawaban: ${answer.length}`,
+    };
+  }
+
+  if (
+    question.length > MAX_FOLLOW_UP_QUESTION_LENGTH ||
+    answer.length > MAX_CLARIFICATION_ANSWER_LENGTH
+  ) {
+    return {
+      ok: false,
+      error: 'Klarifikasi terlalu panjang.',
+      detail: `Maksimal ${MAX_FOLLOW_UP_QUESTION_LENGTH} karakter untuk pertanyaan dan ${MAX_CLARIFICATION_ANSWER_LENGTH} untuk jawaban.`,
+    };
+  }
+
+  return { ok: true, clarification: { question, answer } };
 }
 
 export const MIN_TEXT_LENGTH = 2;

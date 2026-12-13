@@ -6,6 +6,7 @@ import '../core/config.dart';
 import '../core/errors.dart';
 import '../models/classification_result.dart';
 import '../models/enums.dart';
+import '../models/follow_up.dart';
 import '../models/history_entry.dart';
 import '../models/prepared_image.dart';
 import 'app_state.dart';
@@ -14,7 +15,12 @@ import 'providers.dart';
 
 /// Mengatur alur: input (foto atau teks) → klasifikasi → hasil atau error.
 ///
-/// Setiap hasil yang bukan `tidak_yakin` dicatat ke riwayat.
+/// Untuk foto, AI boleh mengajukan **satu** pertanyaan lanjutan. Alurnya:
+/// hasil sementara dengan pertanyaan → layar klarifikasi → (jawab → hasil final) atau
+/// (lewati → hasil sementara sebagai final). Tidak pernah ada putaran kedua, dan hasil
+/// baru dicatat ke riwayat saat sudah final. Jalur teks tidak memakai klarifikasi.
+///
+/// Setiap hasil final yang bukan `tidak_yakin` dicatat ke riwayat.
 class AppController extends Notifier<AppState> {
   @override
   AppState build() => const AppState.initial();
@@ -77,16 +83,53 @@ class AppController extends Notifier<AppState> {
   }
 
   /// Mengulang klasifikasi untuk input yang sama (foto atau teks), tanpa memasukkan ulang.
+  /// Jika sebelumnya sudah menjawab pertanyaan, jawaban yang sama ikut dikirim ulang.
   Future<void> retry() async {
     final image = state.image;
     final text = state.text;
     if (image != null) {
-      await _run(image: image);
+      await _run(
+        image: image,
+        clarification: state.clarification,
+        provisional: state.provisional,
+      );
     } else if (text != null) {
       await _run(text: text);
     } else {
       reset();
     }
+  }
+
+  /// Menjawab pertanyaan lanjutan dengan salah satu pilihan. Hanya berlaku di layar
+  /// klarifikasi; panggilan lain (mis. ketukan ganda saat memuat) diabaikan.
+  Future<void> answerClarification(String answer) async {
+    final image = state.image;
+    final provisional = state.provisional;
+    final followUp = provisional?.followUp;
+    if (state.view != AppView.clarify || image == null || provisional == null || followUp == null) {
+      return;
+    }
+
+    final cleaned = answer.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isEmpty) return;
+
+    await _run(
+      image: image,
+      clarification: Clarification(question: followUp.question, answer: cleaned),
+      provisional: provisional,
+    );
+  }
+
+  /// Menampilkan hasil sementara sebagai hasil final, tanpa menjawab pertanyaan.
+  /// Berlaku dari layar klarifikasi maupun dari layar error setelah jawaban gagal dikirim.
+  Future<void> showProvisional() async {
+    final provisional = state.provisional;
+    if (provisional == null) return;
+    if (state.view != AppView.clarify && state.view != AppView.error) return;
+
+    final finalResult = provisional.withoutFollowUp();
+    state = AppState(view: AppView.result, image: state.image, result: finalResult);
+    await _record(finalResult, HistorySource.photo);
   }
 
   /// Kembali ke beranda. Diabaikan saat sedang memuat.
@@ -95,19 +138,39 @@ class AppController extends Notifier<AppState> {
     _toHome();
   }
 
-  Future<void> _run({PreparedImage? image, String? text}) async {
+  Future<void> _run({
+    PreparedImage? image,
+    String? text,
+    Clarification? clarification,
+    ClassificationResult? provisional,
+  }) async {
     assert((image == null) != (text == null), 'Isi tepat satu dari image atau text.');
-    state = AppState(view: AppView.loading, image: image, text: text);
+    state = AppState(
+      view: AppView.loading,
+      image: image,
+      text: text,
+      clarification: clarification,
+      provisional: provisional,
+    );
 
     try {
       final api = ref.read(apiClientProvider);
-      final ClassificationResult result =
-          image != null ? await api.classify(image) : await api.classifyText(text!);
+      final ClassificationResult result = image != null
+          ? await api.classify(image, clarification: clarification)
+          : await api.classifyText(text!);
 
-      state = AppState(view: AppView.result, image: image, text: text, result: result);
-      await _record(result, image != null ? HistorySource.photo : HistorySource.text);
+      // Satu pertanyaan saja: hanya putaran pertama dari jalur foto yang boleh bertanya.
+      final mayAsk = image != null && clarification == null;
+      if (mayAsk && result.followUp != null) {
+        state = AppState(view: AppView.clarify, image: image, provisional: result);
+        return;
+      }
+
+      final finalResult = result.withoutFollowUp();
+      state = AppState(view: AppView.result, image: image, text: text, result: finalResult);
+      await _record(finalResult, image != null ? HistorySource.photo : HistorySource.text);
     } on ClassifyException catch (e) {
-      _fail(e, image: image, text: text);
+      _fail(e, image: image, text: text, clarification: clarification, provisional: provisional);
     } catch (e) {
       _fail(
         ClassifyException(
@@ -118,6 +181,8 @@ class AppController extends Notifier<AppState> {
         ),
         image: image,
         text: text,
+        clarification: clarification,
+        provisional: provisional,
       );
     }
   }
@@ -143,8 +208,21 @@ class AppController extends Notifier<AppState> {
     }
   }
 
-  void _fail(ClassifyException error, {PreparedImage? image, String? text}) {
-    state = AppState(view: AppView.error, image: image, text: text, error: error);
+  void _fail(
+    ClassifyException error, {
+    PreparedImage? image,
+    String? text,
+    Clarification? clarification,
+    ClassificationResult? provisional,
+  }) {
+    state = AppState(
+      view: AppView.error,
+      image: image,
+      text: text,
+      error: error,
+      clarification: clarification,
+      provisional: provisional,
+    );
   }
 
   void _toHome() {

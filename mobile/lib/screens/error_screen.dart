@@ -12,6 +12,7 @@ class ErrorScreen extends StatelessWidget {
     required this.onRetry,
     required this.onGoHome,
     this.secondaryLabel = 'Pilih Foto Lain',
+    this.onShowProvisional,
   });
 
   final ClassifyException error;
@@ -20,6 +21,10 @@ class ErrorScreen extends StatelessWidget {
 
   /// Label tombol kembali: "Pilih Foto Lain" untuk foto, "Ketik Benda Lain" untuk teks.
   final String secondaryLabel;
+
+  /// Jika ada hasil sementara (setelah menjawab pertanyaan), tampilkan jalan keluar
+  /// "Lihat hasil sementara". `null` menyembunyikan tombolnya.
+  final VoidCallback? onShowProvisional;
 
   @override
   Widget build(BuildContext context) {
@@ -144,6 +149,20 @@ class ErrorScreen extends StatelessWidget {
                 onPressed: onGoHome,
                 height: 48,
                 compact: true,
+              ),
+            ],
+            if (onShowProvisional != null) ...[
+              const SizedBox(height: 4),
+              SizedBox(
+                height: 48,
+                child: TextButton(
+                  onPressed: onShowProvisional,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.textStrong,
+                    textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  child: const Text('Lihat hasil sementara'),
+                ),
               ),
             ],
           ],

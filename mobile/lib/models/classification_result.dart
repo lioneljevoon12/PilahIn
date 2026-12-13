@@ -1,5 +1,6 @@
 import '../core/errors.dart';
 import 'enums.dart';
+import 'follow_up.dart';
 import 'packaging_info.dart';
 import 'upcycle_idea.dart';
 
@@ -15,6 +16,7 @@ class ClassificationResult {
     this.material = WasteMaterial.none,
     this.packaging,
     this.upcycleIdeas = const [],
+    this.followUp,
   });
 
   static const int maxDisposalSteps = 4;
@@ -42,6 +44,24 @@ class ClassificationResult {
 
   /// Ide kreasi dari bekas (0 sampai 2). Selalu kosong kecuali kategori anorganik.
   final List<UpcycleIdea> upcycleIdeas;
+
+  /// Pertanyaan klarifikasi dari AI. Hanya ada pada hasil sementara (putaran pertama) dan
+  /// hanya untuk benda yang dikenali sebagai sampah dengan keyakinan sedang atau rendah.
+  final FollowUp? followUp;
+
+  /// Salinan tanpa pertanyaan: dipakai saat hasil sudah final (dijawab atau dilewati),
+  /// supaya tidak pernah ada putaran kedua.
+  ClassificationResult withoutFollowUp() => ClassificationResult(
+        itemName: itemName,
+        category: category,
+        confidence: confidence,
+        disposalSteps: disposalSteps,
+        recycleTips: recycleTips,
+        impactFact: impactFact,
+        material: material,
+        packaging: packaging,
+        upcycleIdeas: upcycleIdeas,
+      );
 
   /// Mengurai JSON dari server dengan toleran.
   ///
@@ -76,11 +96,16 @@ class ClassificationResult {
     // Jaring pengaman di sisi klien (server sudah melakukan hal yang sama):
     // kreasi dan bahan hanya berlaku untuk anorganik.
     final isAnorganik = category == WasteCategory.anorganik;
+    final confidence = ConfidenceLevel.parseOrDefault(data['confidence']);
+
+    // Pertanyaan hanya berlaku untuk sampah yang dikenali dengan keyakinan sedang/rendah.
+    // Foto buram atau bukan sampah (tidak_yakin) tidak pernah menjadi pertanyaan.
+    final mayAsk = category != WasteCategory.tidakYakin && confidence != ConfidenceLevel.tinggi;
 
     return ClassificationResult(
       itemName: itemName,
       category: category,
-      confidence: ConfidenceLevel.parseOrDefault(data['confidence']),
+      confidence: confidence,
       disposalSteps: disposalSteps.isEmpty ? _defaultDisposalSteps : disposalSteps,
       recycleTips: recycleTips,
       impactFact: impactFact.isEmpty ? _defaultImpactFact : impactFact,
@@ -89,6 +114,7 @@ class ClassificationResult {
           : WasteMaterial.none,
       packaging: PackagingInfo.tryParse(data['packaging']),
       upcycleIdeas: isAnorganik ? UpcycleIdea.parseList(data['upcycle_ideas']) : const [],
+      followUp: mayAsk ? FollowUp.tryParse(data['follow_up']) : null,
     );
   }
 

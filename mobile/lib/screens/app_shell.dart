@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import '../state/providers.dart';
 import '../state/tab_state.dart';
 import '../widgets/common.dart';
+import 'clarify_screen.dart';
 import 'error_screen.dart';
 import 'history_screen.dart';
 import 'home_screen.dart';
@@ -118,6 +119,15 @@ class AppShell extends ConsumerWidget {
         return const HomeScreen();
       case AppView.loading:
         return LoadingScreen(previewBytes: state.image?.previewBytes);
+      case AppView.clarify:
+        final provisional = state.provisional;
+        if (provisional == null || provisional.followUp == null) return const HomeScreen();
+        return ClarifyScreen(
+          provisional: provisional,
+          previewBytes: state.image?.previewBytes,
+          onAnswer: controller.answerClarification,
+          onSkip: controller.showProvisional,
+        );
       case AppView.result:
         final result = state.result;
         if (result == null) return const HomeScreen();
@@ -134,6 +144,8 @@ class AppShell extends ConsumerWidget {
           onRetry: controller.retry,
           onGoHome: controller.reset,
           secondaryLabel: state.isTextInput ? 'Ketik Benda Lain' : 'Pilih Foto Lain',
+          // Jika jawaban gagal dikirim, hasil sementara tetap bisa dilihat.
+          onShowProvisional: state.hasProvisional ? controller.showProvisional : null,
         );
     }
   }

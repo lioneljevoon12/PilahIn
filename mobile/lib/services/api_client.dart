@@ -6,6 +6,7 @@ import '../core/config.dart';
 import '../core/errors.dart';
 import '../models/classification_result.dart';
 import '../models/enums.dart';
+import '../models/follow_up.dart';
 import '../models/prepared_image.dart';
 
 /// Mengembalikan `true` jika perangkat punya jaringan.
@@ -89,10 +90,19 @@ class ApiClient {
 
   /// Mengklasifikasi foto. Kegagalan sementara (timeout, respons rusak, error server)
   /// dicoba ulang otomatis; offline, input tidak valid, dan rate limit tidak.
-  Future<ClassificationResult> classify(PreparedImage image) {
+  ///
+  /// App ini selalu mengizinkan pertanyaan lanjutan (`allowFollowUp`). Pada putaran kedua,
+  /// [clarification] menyertakan pertanyaan dan jawaban pengguna; server lalu wajib
+  /// memberi hasil final tanpa bertanya lagi.
+  Future<ClassificationResult> classify(PreparedImage image, {Clarification? clarification}) {
     return _withRetry(
       path: '/api/classify',
-      body: {'imageBase64': image.base64, 'mimeType': image.mimeType},
+      body: {
+        'imageBase64': image.base64,
+        'mimeType': image.mimeType,
+        'allowFollowUp': true,
+        if (clarification != null) 'clarification': clarification.toJson(),
+      },
       isText: false,
     );
   }
