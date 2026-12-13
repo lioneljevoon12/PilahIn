@@ -16,7 +16,7 @@ PilahIn/
 │     ├─ lib/validation.mjs  Validasi request dan hasil model (murni, mudah dites)
 │     └─ test/               Tes (node --test)
 ├─ backend/                  Proxy Vertex AI generik (/api-proxy, /ws-proxy), bukan tempat /api/classify
-└─ mobile/                   Klien Flutter (belum dibuat; lihat PRD.md)
+└─ mobile/                   App Android (Flutter). Memanggil backend lewat /api/classify
 ```
 
 Dua "backend" ini sering membingungkan, jadi jelasnya:
@@ -116,7 +116,42 @@ npm run server
 
 Opsional dan tidak diperlukan untuk menjalankan PilahIn. Jika ingin menjalankannya (`npm run dev-backend`), buat `backend/.env.local` berisi `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, dan `PROXY_HEADER` (ketiganya wajib; server berhenti jika kosong), dengan opsional `API_BACKEND_PORT` (bawaan 5000) dan `API_PAYLOAD_MAX_SIZE`. Proxy ini memakai Application Default Credentials (`gcloud auth application-default login`).
 
-## Tes
+## Menjalankan app Android (Flutter)
+
+App ada di `mobile/` dan hanya berbicara dengan backend di atas. Tidak ada kunci Gemini di dalam app.
+
+Prasyarat: Flutter SDK (stabil) dan Android SDK dengan lisensi yang sudah diterima (`flutter doctor` harus hijau untuk bagian Android toolchain).
+
+1. Jalankan backend (`npm run server`, lihat di atas).
+2. Jalankan app:
+
+```powershell
+cd mobile
+flutter pub get
+flutter run
+```
+
+Alamat backend diatur lewat `--dart-define=API_BASE_URL=...`. Bawaannya `http://10.0.2.2:8080`, yaitu `localhost` PC dilihat dari **emulator** Android.
+
+| Perangkat | Cara |
+|---|---|
+| Emulator | `flutter run` (bawaan sudah benar) |
+| HP asli via USB | `adb reverse tcp:8080 tcp:8080` lalu `flutter run --dart-define=API_BASE_URL=http://localhost:8080` |
+| Backend yang sudah di-deploy | `flutter run --dart-define=API_BASE_URL=https://alamat-backendmu` |
+
+Build debug mengizinkan HTTP biasa agar bisa terhubung ke server lokal. Build rilis tidak, jadi backend untuk rilis wajib HTTPS.
+
+Jika app tampil **layar hitam di emulator** (terjadi saat emulator memakai Impeller dengan OpenGLES), jalankan dengan `flutter run --no-enable-impeller`. HP asli tidak terpengaruh. Emulator juga berat di komputer ber-RAM kecil; HP asli lewat USB jauh lebih lancar.
+
+Tes dan analisis kode:
+
+```powershell
+cd mobile
+flutter analyze
+flutter test
+```
+
+## Tes server
 
 ```powershell
 npm test
